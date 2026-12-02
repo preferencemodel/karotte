@@ -34,6 +34,7 @@ uv run karotte run --config run_config.json
     The directory that contains `transcript_file` is mounted into the sandbox, so the transcript and the artifacts end up next to each other on your machine.
     On `firecracker`, that directory goes into the VM on a drive and comes back out after the VM shuts down.
     On `modal`, the sandbox's `/out` is copied back into it when the run ends.
+    On `boxd`, the container's `/out` is copied back into it when the run ends.
     The websocket port is published to your machine.
 
 7. **Show progress.** The terminal UI connects to each run's websocket and shows its events as they happen.
