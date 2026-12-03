@@ -246,6 +246,10 @@ class Confinement:
         """Places a student session under confinement, or ``None`` if there is none."""
         return None
 
+    def agent_preexec(self) -> Callable[[], None] | None:
+        """Places a CLI agent and the commands it runs under confinement, or ``None`` if there is none."""
+        return None
+
     def close(self) -> None:
         """Stop whatever the limits started."""
         if self._file_watch is not None:
@@ -737,6 +741,12 @@ class CgroupConfinement(Confinement):
         )
 
     def student_preexec(self) -> Callable[[], None] | None:
+        return self.group.join_self
+
+    def agent_preexec(self) -> Callable[[], None] | None:
+        """Join the student group, which from now on OOM-kills only the largest
+        process, so a runaway command dies and the agent that ran it lives."""
+        _ = self.group.kill_only_the_largest_on_oom()
         return self.group.join_self
 
 

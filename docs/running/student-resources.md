@@ -81,6 +81,15 @@ Why each runtime ends up where it does:
   The filesystem stays mounted, so its size is still a hard upper limit.
 - If there's no usable cgroup and no student uid to watch, the limit is `not_supported`.
 
+### CLI agents
+
+A CLI agent such as Claude Code runs the model's shell commands as its own child processes, so those commands are limited through the agent.
+Where the student has a cgroup, the agent starts in it.
+Normally, going over the cgroup's memory limit kills every process in it.
+Once a CLI agent has started, the kernel kills only the largest process instead, which is normally the runaway command, not the agent.
+The agent gets the failure back and carries on.
+Without a cgroup, the agent runs as the student's uid, so the watchdog already covers it.
+
 ### What the watchdog guarantees
 
 The watchdog only notices a limit was crossed after it happens.

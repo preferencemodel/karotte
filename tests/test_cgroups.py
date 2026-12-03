@@ -220,6 +220,27 @@ def test_v2_student_group_is_oom_killed_as_a_whole(tmp_path: Path) -> None:
     assert (student.path / "memory.oom.group").read_text() == "1"
 
 
+def test_v2_group_can_kill_the_largest_process_alone(tmp_path: Path) -> None:
+    root = tmp_path / "cgroup"
+    _write_v2_tree(root, "memory pids")
+    student = V2Cgroup(root).create("student")
+
+    assert student.kill_only_the_largest_on_oom()
+
+    assert (student.path / "memory.oom.group").read_text() == "0"
+
+
+def test_v1_always_kills_the_largest_process_alone(tmp_path: Path) -> None:
+    roots = {c: tmp_path / c for c in ("memory", "pids")}
+    for path in roots.values():
+        path.mkdir()
+    student = V1Cgroup(roots).create("student")
+
+    assert student.kill_only_the_largest_on_oom()
+
+    assert not (student.path / "memory.oom.group").exists()
+
+
 def test_v2_writes_limits_with_v2_filenames(tmp_path: Path) -> None:
     root = tmp_path / "cgroup"
     _write_v2_tree(root, "memory pids")

@@ -199,6 +199,10 @@ class StudentCgroup:
         """
         raise NotImplementedError
 
+    def kill_only_the_largest_on_oom(self) -> bool:
+        """Make an OOM kill take the largest process alone, as v1 always does."""
+        return True
+
     def destroy(self) -> None:
         for path in self.join_paths:
             try:
@@ -223,6 +227,9 @@ class StudentCgroup:
 
 
 class _V2StudentCgroup(StudentCgroup):
+    def kill_only_the_largest_on_oom(self) -> bool:
+        return self._write(self.path / "memory.oom.group", "0")
+
     def kill_all(self) -> int:
         """One write, and the kernel drops the whole subtree at once."""
         if not self._write(self.path / "cgroup.kill", "1"):

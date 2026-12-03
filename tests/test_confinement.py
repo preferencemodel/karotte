@@ -1,9 +1,11 @@
 import errno
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -294,6 +296,51 @@ def test_a_failed_write_is_not_reported_as_a_limit(
     monkeypatch.setattr(cgroups.StudentCgroup, "_write", staticmethod(lambda *_: False))
 
     assert result.limit_memory(256) is Contract.UNSUPPORTED
+
+
+class TestCliAgentConfinement:
+    """A CLI agent runs in the student group, which then OOM-kills only the
+    largest process, so a runaway command dies and the agent lives."""
+
+    @pytest.fixture
+    def root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        root = tmp_path / "cgroup"
+        root.mkdir()
+        (root / "cgroup.controllers").write_text("memory pids")
+        (root / "cgroup.subtree_control").write_text("")
+        (root / "cgroup.procs").write_text("")
+        monkeypatch.setattr(confinement, "detect_cgroups", lambda: V2Cgroup(root))
+        return root
+
+    def test_the_agent_joins_the_student_group(self, root: Path) -> None:
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+        join = result.agent_preexec()
+        assert join is not None
+
+        join()
+
+        assert (root / "karotte_uid_1000" / "cgroup.procs").read_text() == str(
+            os.getpid()
+        )
+        assert [p.name for p in root.iterdir() if p.is_dir()] == ["karotte_uid_1000"]
+
+    def test_the_group_then_kills_only_the_largest_process(self, root: Path) -> None:
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+        oom_group = root / "karotte_uid_1000" / "memory.oom.group"
+        assert oom_group.read_text() == "1"
+
+        _ = result.agent_preexec()
+
+        assert oom_group.read_text() == "0"
+
+    def test_without_cgroups_there_is_nothing_to_join(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The watchdog reaps by uid, and the agent runs as the student uid."""
+        monkeypatch.setattr(confinement, "detect_cgroups", lambda: None)
+
+        assert build_confinement(Sandbox.RUNC, uid=1234).agent_preexec() is None
+        assert build_confinement(Sandbox.RUNC).agent_preexec() is None
 
 
 class TestFileLimitsOnACgroupSandbox:
@@ -1453,6 +1500,56 @@ class TestFirewallCanaries:
     ) -> None:
         monkeypatch.setenv(STUDENT_NETWORK_ENV_VAR, "internal")
         assert confinement.firewall_canaries() == [("1.1.1.1", 80)]
+
+
+_HOG = """
+import subprocess, sys
+hog = "x = []\\nwhile True: x.append(b'x' * (1 << 20))"
+print(subprocess.run([sys.executable, "-c", hog]).returncode, flush=True)
+"""
+"""An agent stand-in: runs a command that eats memory until stopped, then
+reports how it ended and carries on, as a CLI agent would."""
+
+
+@pytest.mark.requires_root
+def test_a_memory_hog_under_the_agent_is_killed_and_the_agent_lives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For real, in the kernel: the hog is OOM-killed at the cap, and the
+    process that ran it survives to report it."""
+    backend = cgroups.detect_cgroups()
+    if not isinstance(backend, V2Cgroup):
+        pytest.skip("needs a writable cgroup v2 hierarchy with memory and pids")
+    uid = 60124
+    student = backend.create(f"karotte_test_student_{uid}")
+    confined = CgroupConfinement(Sandbox.VM, student, uid)
+    try:
+        assert student.set_memory_limit(128 << 20)
+        join = confined.agent_preexec()
+        assert join is not None
+        monkeypatch.setenv("KAROTTE_DEMOTE_ID", str(uid))
+        monkeypatch.setattr(
+            "karotte.subprocess._agent_confinement_preexec", lambda: join
+        )
+        from karotte.subprocess import make_agent_preexec
+
+        proc = subprocess.run(
+            [sys.executable, "-c", _HOG],
+            stdout=subprocess.PIPE,
+            preexec_fn=make_agent_preexec(),
+            timeout=60,
+            check=False,
+        )
+
+        assert proc.returncode == 0
+        assert proc.stdout.decode().strip() == str(-signal.SIGKILL)
+        events = (student.path / "memory.events").read_text()
+        assert "oom_kill 1" in events, events
+    finally:
+        try:
+            student.path.rmdir()
+        except OSError:
+            pass
 
 
 @pytest.mark.requires_root

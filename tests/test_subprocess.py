@@ -17,6 +17,7 @@ import karotte.subprocess as karotte_subprocess
 from karotte.plugin_path import PLUGIN_PATH_ENV
 from karotte.subprocess import (
     is_harness_secret_env,
+    make_agent_preexec,
     make_demote_fn,
     make_preexec,
     reset_pid_namespace_probe,
@@ -1086,6 +1087,81 @@ def test_wrap_to_disable_networking_preserves_argv(monkeypatch: pytest.MonkeyPat
     wrapped = wrap_to_disable_networking(["bash", "-c", "--help"])
     sep = wrapped.index("--")
     assert wrapped[sep + 1 :] == ["bash", "-c", "--help"]
+
+
+# ---------------------------------------------------------------------------
+# make_agent_preexec
+# ---------------------------------------------------------------------------
+
+
+def test_make_agent_preexec_returns_none_without_demote_id(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
+    monkeypatch.delenv("KAROTTE_DEMOTE_ID", raising=False)
+    monkeypatch.setattr(
+        "karotte.subprocess._agent_confinement_preexec",
+        lambda: pytest.fail("no confinement to build outside a container"),
+    )
+    assert make_agent_preexec(1, 2) is None
+
+
+def test_the_agent_joins_its_cgroup_as_root_before_demoting(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The agent's shell commands are its children, so the agent itself has
+    to be in the group for them to be. The group's files are root-owned, so
+    the join has to come before the privilege drop."""
+    monkeypatch.setenv("KAROTTE_DEMOTE_ID", "1000")
+    order: list[str] = []
+    monkeypatch.setattr(
+        "karotte.subprocess._agent_confinement_preexec",
+        lambda: lambda: order.append("join"),
+    )
+    fn = make_agent_preexec(1, 2)
+    assert fn is not None
+
+    with (
+        patch(
+            "karotte.subprocess.os.setsid", side_effect=lambda: order.append("setsid")
+        ),
+        patch("karotte.subprocess.os.fchown"),
+        patch("karotte.subprocess.os.setgroups"),
+        patch(
+            "karotte.subprocess.os.setgid",
+            side_effect=lambda _gid: order.append("setgid"),  # pyright: ignore[reportUnknownLambdaType]
+        ),
+        patch(
+            "karotte.subprocess.os.setuid",
+            side_effect=lambda _uid: order.append("setuid"),  # pyright: ignore[reportUnknownLambdaType]
+        ),
+    ):
+        fn()
+
+    assert order == ["setsid", "join", "setgid", "setuid"]
+
+
+def test_the_agent_still_launches_where_there_is_no_cgroup(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Without a cgroup (runc, gVisor) the watchdog covers the agent by uid;
+    the launch itself must not change."""
+    monkeypatch.setenv("KAROTTE_DEMOTE_ID", "1000")
+    monkeypatch.setattr("karotte.subprocess._agent_confinement_preexec", lambda: None)
+    fn = make_agent_preexec()
+    assert fn is not None
+
+    with (
+        patch("karotte.subprocess.os.setsid") as mock_setsid,
+        patch("karotte.subprocess.os.setgroups"),
+        patch("karotte.subprocess.os.setgid") as mock_setgid,
+        patch("karotte.subprocess.os.setuid") as mock_setuid,
+    ):
+        fn()
+
+    mock_setsid.assert_called_once()
+    mock_setgid.assert_called_once_with(1000)
+    mock_setuid.assert_called_once_with(1000)
 
 
 # ---------------------------------------------------------------------------
