@@ -35,8 +35,8 @@ _RELEASE_URL = (
 
 # From the release's manifest.json, per platform name in its URL.
 _SHA256: dict[str, str] = {
-    "x64": "86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada",
-    "arm64": "2e2496c9a8065df93acb0fca2d341f59a6b8777649b2e025ab8c9bcd5eef61f3",
+    "x64": "a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026",
+    "arm64": "50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0",
 }
 
 # Claude Code tools that need Anthropic's backend or a human, which a task run
@@ -63,7 +63,7 @@ _MODEL_ALIAS_ENVS = (
 @register_cli_agent
 class ClaudeCodeAgent(CliAgent):
     name: ClassVar[str] = "claude-code"
-    version: ClassVar[str] = "2.1.311"
+    version: ClassVar[str] = "2.1.332"
     provider_url: ClassVar[str] = "https://api.anthropic.com"
     # Claude Code only speaks Anthropic's Messages API (`/v1/messages`), so each
     # provider here must serve it. `hosted_vllm` is litellm's prefix for a
