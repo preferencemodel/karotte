@@ -33,8 +33,8 @@ _RELEASE_URL = "https://x.ai/cli/grok-{version}-linux-{arch}.gz"
 
 # SHA-256 of the decompressed linux binary, per `uname -m` spelling xAI uses.
 _SHA256: dict[str, str] = {
-    "x86_64": "a8302a0651289f8b6e6cd519977c8cf7941ba2ad7dce6c674cd2a7b34cb4eb66",
-    "aarch64": "855d55aa740d8f89ddc3d3783161da34cfabded7679e8b3906d57b0d5435a00a",
+    "x86_64": "76fe0e1402af0c1734b5c45a2147e606868febe763f9c86078e5db46addfc8cc",
+    "aarch64": "e81b33e829908a9782cd6f8395eb207bebfc10132d72e25ce0837a1791ee4ea0",
 }
 
 # Grok tools that need xAI's backend or a human, which a task run has neither of.
@@ -45,7 +45,7 @@ _DISALLOWED_TOOLS = ("send_feedback", "image_edit", "ask_user_question")
 @register_cli_agent
 class GrokBuildAgent(CliAgent):
     name: ClassVar[str] = "grok-build"
-    version: ClassVar[str] = "1.0.85"
+    version: ClassVar[str] = "1.0.94"
     provider_url: ClassVar[str] = "https://api.x.ai"
     providers: ClassVar[tuple[str, ...]] = ("xai",)
     binary: ClassVar[str] = _GROK_BIN
