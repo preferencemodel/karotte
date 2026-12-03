@@ -184,6 +184,11 @@ class TestClaudeCodeAgent:
         env = _agent()._env()  # pyright: ignore[reportPrivateUsage]
         assert env["ENABLE_TOOL_SEARCH"] == "false"
 
+    def test_background_work_is_waited_on(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setenv("KAROTTE_PROXY_URL", "http://proxy:4000/")
+        env = _agent()._env()  # pyright: ignore[reportPrivateUsage]
+        assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0"
+
     @pytest.mark.asyncio
     async def test_start_without_proxy_forwards_and_withholds_the_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

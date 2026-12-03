@@ -122,6 +122,11 @@ class ClaudeCodeAgent(CliAgent):
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             # Otherwise the task's MCP tools sit behind a ToolSearch call.
             "ENABLE_TOOL_SEARCH": "false",
+            # A turn can end while background work runs; print mode then waits
+            # and wakes the model with each result, but stops the work after 10
+            # minutes by default. 0 waits until the work ends or the step's
+            # time limit.
+            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0",
         }
         if not self._on_anthropic:
             # The aliases name Claude models, which only Anthropic serves.
