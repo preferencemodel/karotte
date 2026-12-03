@@ -409,7 +409,7 @@ class TestRunStep:
         assert (steps / "step_0.ndjson").read_text().splitlines() == ["first", "second"]
 
     @pytest.mark.asyncio
-    async def test_the_cli_launches_under_the_agent_cgroup(
+    async def test_the_cli_launches_under_the_student_cgroup(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
         """The model's shell commands are the CLI's children, so the CLI has to

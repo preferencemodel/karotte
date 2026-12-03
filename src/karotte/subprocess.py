@@ -389,11 +389,13 @@ def make_preexec(
     ephemeral_dirs: Sequence[str] = (),
     read_only_dirs: Sequence[str] = (),
     covered_dirs: Sequence[str] = (),
+    join: Callable[[], None] | None = None,
 ) -> Callable[[], None] | None:
     """Return a preexec_fn that starts a new session and drops privileges, or None.
 
     Composes ``os.setsid()`` with :func:`make_demote_fn`, and takes the same
-    ``chown_fds``, ``uid_gid`` and mount-isolation arguments. Use this for
+    ``chown_fds``, ``uid_gid`` and mount-isolation arguments. ``join`` runs
+    between the two, while still root, e.g. to enter a cgroup. Use this for
     subprocesses that need session isolation (e.g. bash, where we ``killpg``
     the whole process group). For simple subprocesses that only need privilege
     demotion, use :func:`make_demote_fn` directly.
@@ -414,32 +416,18 @@ def make_preexec(
 
     def _preexec() -> None:
         os.setsid()
+        if join is not None:
+            join()
         demote_fn()
 
     return _preexec
 
 
 def make_agent_preexec(*chown_fds: int) -> Callable[[], None] | None:
-    """:func:`make_preexec` for a CLI agent: also joins the agent cgroup.
-
-    The agent runs the model's shell commands as its own children, so without
-    a group they would sit outside every memory cap, and one runaway command
-    could fill the sandbox. Joining happens while still root, since the
-    group's files are root-owned, and before anything else runs, so every
-    descendant inherits membership.
-    """
-    demote_fn = make_demote_fn(*chown_fds)
-    if demote_fn is None:
+    """:func:`make_preexec` for a CLI agent, which also joins the student cgroup."""
+    if demoted_uid_gid() is None:
         return None
-    join = _agent_confinement_preexec()
-
-    def _preexec() -> None:
-        os.setsid()
-        if join is not None:
-            join()
-        demote_fn()
-
-    return _preexec
+    return make_preexec(*chown_fds, join=_agent_confinement_preexec())
 
 
 def wrap_to_disable_networking(argv: list[str]) -> list[str]:
@@ -612,19 +600,9 @@ def student_session_command(
     uid_gid = demoted_uid_gid()
     if uid_gid is None or not _pid_namespace_available(uid_gid):
         wrapped = wrap_to_disable_networking(argv) if disable_networking else argv
-        demote_fn = make_demote_fn(*chown_fds)
-        if demote_fn is None:
+        if uid_gid is None:
             return wrapped, None
-        join = _confinement_preexec()
-
-        def _preexec() -> None:
-            os.setsid()
-            # Join while still root: the cgroup's files are root-owned.
-            if join is not None:
-                join()
-            demote_fn()
-
-        return wrapped, _preexec
+        return wrapped, make_preexec(*chown_fds, join=_confinement_preexec())
 
     # The network namespace is unshared by the already-demoted student inside
     # the PID namespace, exactly as it is without one.

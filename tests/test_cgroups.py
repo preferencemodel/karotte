@@ -221,26 +221,24 @@ def test_v2_student_group_is_oom_killed_as_a_whole(tmp_path: Path) -> None:
 
 
 def test_v2_group_can_kill_the_largest_process_alone(tmp_path: Path) -> None:
-    """For the agent group: a runaway command dies, the agent that ran it
-    does not."""
     root = tmp_path / "cgroup"
     _write_v2_tree(root, "memory pids")
+    student = V2Cgroup(root).create("student")
 
-    agent = V2Cgroup(root).create("agent", kill_as_a_group=False)
+    assert student.kill_only_the_largest_on_oom()
 
-    assert (agent.path / "memory.oom.group").read_text() == "0"
+    assert (student.path / "memory.oom.group").read_text() == "0"
 
 
-def test_v1_accepts_the_oom_group_choice(tmp_path: Path) -> None:
-    """v1 always kills the largest process alone, so there is nothing to set."""
+def test_v1_always_kills_the_largest_process_alone(tmp_path: Path) -> None:
     roots = {c: tmp_path / c for c in ("memory", "pids")}
     for path in roots.values():
         path.mkdir()
+    student = V1Cgroup(roots).create("student")
 
-    agent = V1Cgroup(roots).create("agent", kill_as_a_group=False)
+    assert student.kill_only_the_largest_on_oom()
 
-    assert agent.path == tmp_path / "memory" / "agent"
-    assert not (agent.path / "memory.oom.group").exists()
+    assert not (student.path / "memory.oom.group").exists()
 
 
 def test_v2_writes_limits_with_v2_filenames(tmp_path: Path) -> None:

@@ -317,8 +317,6 @@ class CliAgent(abc.ABC):
                 cwd=os.environ.get("KAROTTE_WORKDIR"),
                 # The two pipes opened just above are handed to the demoted agent
                 # along with the privilege drop, so it can reopen them by path.
-                # The agent also joins its cgroup, so a command it runs that
-                # eats memory is OOM-killed instead of filling the sandbox.
                 preexec_fn=make_agent_preexec(1, 2),
             )
         finally:
