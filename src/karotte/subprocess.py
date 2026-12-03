@@ -419,6 +419,29 @@ def make_preexec(
     return _preexec
 
 
+def make_agent_preexec(*chown_fds: int) -> Callable[[], None] | None:
+    """:func:`make_preexec` for a CLI agent: also joins the agent cgroup.
+
+    The agent runs the model's shell commands as its own children, so without
+    a group they would sit outside every memory cap, and one runaway command
+    could fill the sandbox. Joining happens while still root, since the
+    group's files are root-owned, and before anything else runs, so every
+    descendant inherits membership.
+    """
+    demote_fn = make_demote_fn(*chown_fds)
+    if demote_fn is None:
+        return None
+    join = _agent_confinement_preexec()
+
+    def _preexec() -> None:
+        os.setsid()
+        if join is not None:
+            join()
+        demote_fn()
+
+    return _preexec
+
+
 def wrap_to_disable_networking(argv: list[str]) -> list[str]:
     """Wrap ``argv`` so the spawned process runs in fresh user + network
     namespaces, with no network interfaces attached.
@@ -528,6 +551,12 @@ def _confinement_preexec() -> Callable[[], None] | None:
     from karotte.confinement import get_confinement
 
     return get_confinement().student_preexec()
+
+
+def _agent_confinement_preexec() -> Callable[[], None] | None:
+    from karotte.confinement import get_confinement
+
+    return get_confinement().agent_preexec()
 
 
 def _setuid_flags(uid_gid: int) -> list[str]:

@@ -34,7 +34,11 @@ from karotte.save_artifact import save_artifact
 from karotte.schemas.chat import Message
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.schemas.transcript import Event, MessageAddedEvent
-from karotte.subprocess import demoted_uid_gid, make_preexec, scrub_harness_secrets
+from karotte.subprocess import (
+    demoted_uid_gid,
+    make_agent_preexec,
+    scrub_harness_secrets,
+)
 
 # Root-owned, world-readable+executable directory the build installs CLI agents
 # into, so the student user can run them but not tamper with them.
@@ -313,7 +317,9 @@ class CliAgent(abc.ABC):
                 cwd=os.environ.get("KAROTTE_WORKDIR"),
                 # The two pipes opened just above are handed to the demoted agent
                 # along with the privilege drop, so it can reopen them by path.
-                preexec_fn=make_preexec(1, 2),
+                # The agent also joins its cgroup, so a command it runs that
+                # eats memory is OOM-killed instead of filling the sandbox.
+                preexec_fn=make_agent_preexec(1, 2),
             )
         finally:
             if stdin is not None:
@@ -494,7 +500,7 @@ async def _copy(stream: asyncio.StreamReader, path: Path) -> None:
 def kill_process_tree(proc: asyncio.subprocess.Process) -> None:
     """SIGKILL a CLI agent process and its children.
 
-    ``make_preexec`` puts the child in its own session, so its pid is a process
+    ``make_agent_preexec`` puts the child in its own session, so its pid is a process
     group id; killing the group takes down any processes it spawned. Falls back to
     killing just the process when there is no group (e.g. no ``setsid`` outside
     a container) or it has already exited.

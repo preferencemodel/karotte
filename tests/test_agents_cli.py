@@ -319,7 +319,7 @@ class TestMistralVibeRunStep:
         self._patch_proc(monkeypatch, _FakeProc(exit_code=0))
         named: list[tuple[int, ...]] = []
         monkeypatch.setattr(
-            "karotte.agents.cli_agent.make_preexec",
+            "karotte.agents.cli_agent.make_agent_preexec",
             lambda *fds: named.append(fds),  # pyright: ignore[reportUnknownLambdaType]
         )
 

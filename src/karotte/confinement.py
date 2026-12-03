@@ -22,6 +22,8 @@ from loguru import logger
 import karotte.memory_watch as memory_watch
 from karotte.cgroups import (
     StudentCgroup,
+    V1Cgroup,
+    V2Cgroup,
     detect_cgroups,
     read_mounts,
     register_student_cgroup,
@@ -56,6 +58,8 @@ VM_LAUNCHER_ENV_VAR = "KAROTTE_VM_LAUNCHER"
 with :data:`karotte.hardware.VM_MEMORY_HEADROOM_BYTES` above the sandbox's
 RAM; a VM someone else launched may be sized differently."""
 STUDENT_CGROUP_NAME = "karotte_student"
+AGENT_CGROUP_NAME = "karotte_agent"
+"""Where a CLI agent runs, beside the student group and under the same limits."""
 
 GIB = 1024**3
 
@@ -244,6 +248,15 @@ class Confinement:
 
     def student_preexec(self) -> Callable[[], None] | None:
         """Places a student session under confinement, or ``None`` if there is none."""
+        return None
+
+    def agent_preexec(self) -> Callable[[], None] | None:
+        """Places a CLI agent (and every command it runs) under confinement, or
+        ``None`` if there is none.
+
+        ``None`` here and under the watchdog: the agent runs as the student's
+        uid, so the watchdog's per-uid reap already covers it.
+        """
         return None
 
     def close(self) -> None:
@@ -716,10 +729,16 @@ class CgroupConfinement(Confinement):
     group: StudentCgroup
 
     def __init__(
-        self, sandbox: Sandbox, group: StudentCgroup, uid: int | None = None
+        self,
+        sandbox: Sandbox,
+        group: StudentCgroup,
+        uid: int | None = None,
+        backend: V2Cgroup | V1Cgroup | None = None,
     ) -> None:
         super().__init__(sandbox, uid)
         self.group = group
+        self._backend: V2Cgroup | V1Cgroup | None = backend
+        self._agent_group: StudentCgroup | None = None
 
     def limit_memory(self, nbytes: int | None) -> Contract:
         if self.group.set_memory_limit(nbytes):
@@ -738,6 +757,39 @@ class CgroupConfinement(Confinement):
 
     def student_preexec(self) -> Callable[[], None] | None:
         return self.group.join_self
+
+    def agent_preexec(self) -> Callable[[], None] | None:
+        """Join the agent group, created on first use with the student's limits
+        as they stand now.
+
+        A sibling of the student group rather than the student group itself,
+        for two reasons. The student group kills as a group on OOM, which
+        would take the agent down with a runaway command and end the run. And
+        on cgroup v2 a child of the student group is impossible without moving
+        the student sessions out of it, because a v2 group that hands
+        controllers to children may hold no processes itself. Here the kernel
+        kills the largest process alone: the runaway command, not the agent,
+        which gets the failure back and carries on.
+        """
+        if self._backend is None:
+            return None
+        group = self._agent_group
+        if group is None:
+            name = (
+                AGENT_CGROUP_NAME
+                if self.uid is None
+                else f"{AGENT_CGROUP_NAME}_uid_{self.uid}"
+            )
+            try:
+                group = self._backend.create(name, kill_as_a_group=False)
+            except OSError as exc:
+                logger.warning(f"Could not create the agent cgroup {name}: {exc}")
+                return None
+            self._agent_group = group
+        # Read each launch, so a limit set from pre_hook carries over.
+        _ = group.set_memory_limit(self.group.memory_limit())
+        _ = group.set_process_limit(self.group.process_limit())
+        return group.join_self
 
 
 def build_confinement(
@@ -813,7 +865,7 @@ def _cgroup_confinement(sandbox: Sandbox, uid: int | None) -> CgroupConfinement 
     if uid is not None:
         register_student_cgroup(uid, group)
     logger.debug(f"{sandbox}: confining the student with cgroup v{backend.version}")
-    return CgroupConfinement(sandbox, group, uid)
+    return CgroupConfinement(sandbox, group, uid, backend)
 
 
 def sandbox_memory_bytes(required_hardware: str | None) -> int | None:

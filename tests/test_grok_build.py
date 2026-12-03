@@ -677,7 +677,7 @@ class TestGrokBuildRunStep:
     ) -> GrokBuildAgent:
         monkeypatch.setenv("KAROTTE_WORKDIR", str(tmp_path))
         monkeypatch.setattr(
-            "karotte.agents.cli_agent.make_preexec",
+            "karotte.agents.cli_agent.make_agent_preexec",
             lambda *_fds: None,  # pyright: ignore[reportUnknownLambdaType]
         )
         agent = _agent(save_artifacts=False)

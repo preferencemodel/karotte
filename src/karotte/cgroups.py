@@ -286,19 +286,25 @@ class V2Cgroup:
     def __init__(self, parent: Path) -> None:
         self.parent = parent
 
-    def create(self, name: str) -> StudentCgroup:
+    def create(self, name: str, *, kill_as_a_group: bool = True) -> StudentCgroup:
+        """Create (or reuse) the group ``name``.
+
+        ``kill_as_a_group=False`` is for a group whose main process should
+        outlive a child that runs it out of memory: the kernel then kills the
+        largest process alone.
+        """
         path = self.parent / name
         path.mkdir(exist_ok=True)
         self._delegate()
-        self._kill_as_a_group(path)
+        self._set_oom_group(path, kill_as_a_group)
         return _V2StudentCgroup(path=path, join_paths=[path])
 
     @staticmethod
-    def _kill_as_a_group(path: Path) -> None:
-        """An OOM kill in the group takes every process in it, not the largest
-        alone, so no half-killed process tree is left behind."""
+    def _set_oom_group(path: Path, kill_as_a_group: bool) -> None:
+        """With it on, an OOM kill in the group takes every process in it, not
+        the largest alone, so no half-killed process tree is left behind."""
         try:
-            (path / "memory.oom.group").write_text("1")
+            (path / "memory.oom.group").write_text("1" if kill_as_a_group else "0")
         except OSError as exc:
             logger.warning(f"Could not set memory.oom.group on {path}: {exc}")
 
@@ -352,7 +358,11 @@ class V1Cgroup:
     def __init__(self, roots: dict[str, Path]) -> None:
         self.roots = roots
 
-    def create(self, name: str) -> StudentCgroup:
+    def create(self, name: str, *, kill_as_a_group: bool = True) -> StudentCgroup:
+        """Create (or reuse) the group ``name``. v1 has no group OOM kill: the
+        kernel always kills the largest process alone, whatever
+        ``kill_as_a_group`` says."""
+        del kill_as_a_group
         join_paths: list[Path] = []
         for path in self.roots.values():
             group = path / name

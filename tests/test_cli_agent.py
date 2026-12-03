@@ -132,7 +132,7 @@ def _agent(
     monkeypatch.setattr("karotte.agents.cli_agent.demoted_uid_gid", lambda: None)
     monkeypatch.setattr("karotte.agents.student_files.demoted_uid_gid", lambda: None)
     monkeypatch.setattr(
-        "karotte.agents.cli_agent.make_preexec",
+        "karotte.agents.cli_agent.make_agent_preexec",
         lambda *_fds: None,  # pyright: ignore[reportUnknownLambdaType]
     )
     agent = _EchoAgent(
@@ -407,6 +407,25 @@ class TestRunStep:
         steps = _step_dir(agent)
         assert (steps / "step_0.prompt").read_text() == "first\nsecond"
         assert (steps / "step_0.ndjson").read_text().splitlines() == ["first", "second"]
+
+    @pytest.mark.asyncio
+    async def test_the_cli_launches_under_the_agent_cgroup(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The model's shell commands are the CLI's children, so the CLI has to
+        start inside the memory cap for them to be inside it too."""
+        agent = _agent(tmp_path, monkeypatch)
+        launches: list[tuple[int, ...]] = []
+
+        def preexec(*fds: int) -> None:
+            launches.append(fds)
+
+        monkeypatch.setattr("karotte.agents.cli_agent.make_agent_preexec", preexec)
+        (tmp_path / ".echo" / "gate").touch()
+
+        _ = [e async for e in agent.run_step("one")]
+
+        assert launches == [(1, 2)]
 
     @pytest.mark.asyncio
     async def test_each_step_gets_its_own_prompt_and_log(

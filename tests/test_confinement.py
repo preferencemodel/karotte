@@ -1,9 +1,11 @@
 import errno
 import os
 import shutil
+import signal
 import socket
 import stat
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -294,6 +296,85 @@ def test_a_failed_write_is_not_reported_as_a_limit(
     monkeypatch.setattr(cgroups.StudentCgroup, "_write", staticmethod(lambda *_: False))
 
     assert result.limit_memory(256) is Contract.UNSUPPORTED
+
+
+class TestAgentCgroup:
+    """A CLI agent runs beside the student group, under the same limits, but
+    an OOM there kills the runaway command alone, not the agent."""
+
+    @pytest.fixture
+    def root(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        root = tmp_path / "cgroup"
+        root.mkdir()
+        (root / "cgroup.controllers").write_text("memory pids")
+        (root / "cgroup.subtree_control").write_text("")
+        (root / "cgroup.procs").write_text("")
+        monkeypatch.setattr(confinement, "detect_cgroups", lambda: V2Cgroup(root))
+        return root
+
+    def test_the_agent_gets_its_own_group_with_the_student_limits(
+        self, root: Path
+    ) -> None:
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+        _ = result.limit_memory(8 * GIB)
+        _ = result.limit_processes(2048)
+
+        join = result.agent_preexec()
+
+        agent = root / "karotte_agent_uid_1000"
+        assert join is not None
+        assert (agent / "memory.max").read_text() == str(8 * GIB)
+        assert (agent / "pids.max").read_text() == "2048"
+        # The student group still OOM-kills as a whole; the agent group must
+        # not, or a runaway command would take the agent down with it.
+        assert (root / "karotte_uid_1000" / "memory.oom.group").read_text() == "1"
+        assert (agent / "memory.oom.group").read_text() == "0"
+
+    def test_joining_puts_the_caller_in_the_agent_group_only(self, root: Path) -> None:
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+        join = result.agent_preexec()
+        assert join is not None
+
+        join()
+
+        assert (root / "karotte_agent_uid_1000" / "cgroup.procs").read_text() == str(
+            os.getpid()
+        )
+        assert not (root / "karotte_uid_1000" / "cgroup.procs").exists()
+
+    def test_each_launch_picks_up_the_current_student_limits(self, root: Path) -> None:
+        """A task may change the limits from pre_hook, after the group exists."""
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+        _ = result.limit_memory(8 * GIB)
+        _ = result.agent_preexec()
+
+        _ = result.limit_memory(None)
+        _ = result.agent_preexec()
+
+        assert (root / "karotte_agent_uid_1000" / "memory.max").read_text() == "max"
+
+    def test_without_cgroups_there_is_nothing_to_join(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The watchdog reaps by uid, and the agent runs as the student uid,
+        so it is covered without a group."""
+        monkeypatch.setattr(confinement, "detect_cgroups", lambda: None)
+
+        assert build_confinement(Sandbox.RUNC, uid=1234).agent_preexec() is None
+        assert build_confinement(Sandbox.RUNC).agent_preexec() is None
+
+    @pytest.mark.usefixtures("root")
+    def test_a_group_that_cannot_be_made_leaves_the_agent_unconfined(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        result = build_confinement(Sandbox.FIRECRACKER, uid=1000)
+
+        def fail(*_args: object, **_kwargs: object) -> None:
+            raise OSError("read-only")
+
+        monkeypatch.setattr(V2Cgroup, "create", fail)
+
+        assert result.agent_preexec() is None
 
 
 class TestFileLimitsOnACgroupSandbox:
@@ -1453,6 +1534,58 @@ class TestFirewallCanaries:
     ) -> None:
         monkeypatch.setenv(STUDENT_NETWORK_ENV_VAR, "internal")
         assert confinement.firewall_canaries() == [("1.1.1.1", 80)]
+
+
+_HOG = """
+import subprocess, sys
+hog = "x = []\\nwhile True: x.append(b'x' * (1 << 20))"
+print(subprocess.run([sys.executable, "-c", hog]).returncode, flush=True)
+"""
+"""An agent stand-in: runs a command that eats memory until stopped, then
+reports how it ended and carries on, as a CLI agent would."""
+
+
+@pytest.mark.requires_root
+def test_a_memory_hog_under_the_agent_is_killed_and_the_agent_lives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """For real, in the kernel: the hog is OOM-killed at the cap within
+    seconds, and the process that ran it survives to report it."""
+    backend = cgroups.detect_cgroups()
+    if not isinstance(backend, V2Cgroup):
+        pytest.skip("needs a writable cgroup v2 hierarchy with memory and pids")
+    uid = 60124
+    student = backend.create(f"karotte_test_student_{uid}")
+    confined = CgroupConfinement(Sandbox.VM, student, uid, backend)
+    agent_path = backend.parent / f"{confinement.AGENT_CGROUP_NAME}_uid_{uid}"
+    try:
+        assert student.set_memory_limit(128 << 20)
+        join = confined.agent_preexec()
+        assert join is not None
+        monkeypatch.setenv("KAROTTE_DEMOTE_ID", str(uid))
+        monkeypatch.setattr(
+            "karotte.subprocess._agent_confinement_preexec", lambda: join
+        )
+        from karotte.subprocess import make_agent_preexec
+
+        proc = subprocess.run(
+            [sys.executable, "-c", _HOG],
+            stdout=subprocess.PIPE,
+            preexec_fn=make_agent_preexec(),
+            timeout=60,
+            check=False,
+        )
+
+        assert proc.returncode == 0
+        assert proc.stdout.decode().strip() == str(-signal.SIGKILL)
+        events = (agent_path / "memory.events").read_text()
+        assert "oom_kill 1" in events, events
+    finally:
+        for path in (agent_path, student.path):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
 
 
 @pytest.mark.requires_root
