@@ -30,8 +30,8 @@ _RELEASE_URL = (
 )
 
 _SHA256: dict[str, str] = {
-    "x64": "905d4accfbd61bc00bee84bfaf24c59b85d334cabd786cf99237b66cfe06ab98",
-    "arm64": "0ca407357661aa244fbc3b0e79a1d1d2623b2ca1515d2e2f77a801c3676bd562",
+    "x64": "a4960723ed9cf5b5ac72ed541db8df4d62741795261eb93a4681006ccb23d5ad",
+    "arm64": "97799abac91ba0b29b77598b62f903b866461da17680263a182fef2cb796ab0d",
 }
 
 
@@ -44,7 +44,7 @@ _VERTEX_SEARCH_MODEL = "gemini-3.1-flash-lite"
 @register_cli_agent
 class AgyAgent(CliAgent):
     name: ClassVar[str] = "agy"
-    version: ClassVar[str] = "1.5.8"
+    version: ClassVar[str] = "1.5.18"
     provider_url: ClassVar[str] = "https://generativelanguage.googleapis.com"
     providers: ClassVar[tuple[str, ...]] = ("gemini", "vertex_ai")
     binary: ClassVar[str] = _AGY_BIN
