@@ -139,7 +139,7 @@ def renew_now(value: str | None, refused: str | None) -> bool:
     if refused != lease.value:
         return False
     logger.warning(
-        "The provider refused the {} model token; asking for a new one",
+        "The provider refused the {} token; asking for a new one",
         lease.purpose,
     )
     lease.refresh_at = 0
@@ -156,7 +156,7 @@ def _refresh(lease: _Lease) -> None:
         bearer = None
     if bearer is None:
         logger.info(
-            "No backend token; keeping the {} model token for now", lease.purpose
+            "No backend token; keeping the {} token for now", lease.purpose
         )
         lease.refresh_at = now + NOTHING_TO_RENEW_RETRY_SECONDS
         return
@@ -166,7 +166,7 @@ def _refresh(lease: _Lease) -> None:
         )
         if response.status_code == 404:
             logger.info(
-                "The backend has no new {} model token; keeping the current one",
+                "The backend has no new {} token; keeping the current one",
                 lease.purpose,
             )
             lease.refresh_at = now + NOTHING_TO_RENEW_RETRY_SECONDS
@@ -182,7 +182,7 @@ def _refresh(lease: _Lease) -> None:
         ValueError,
     ) as e:
         logger.warning(
-            "Could not get a new {} model token, retrying in {}s: {}",
+            "Could not get a new {} token, retrying in {}s: {}",
             lease.purpose,
             RETRY_SECONDS,
             e or type(e).__name__,
@@ -192,7 +192,7 @@ def _refresh(lease: _Lease) -> None:
     lease.value = token
     lease.refresh_at = max(now + RETRY_SECONDS, expires_at - REFRESH_MARGIN_SECONDS)
     logger.info(
-        "New {} model token, valid for {}s", lease.purpose, int(expires_at - now)
+        "New {} token, valid for {}s", lease.purpose, int(expires_at - now)
     )
 
 
