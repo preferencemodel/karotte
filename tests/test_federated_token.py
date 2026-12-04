@@ -67,9 +67,7 @@ def _token(name: str, expires_at: float) -> dict[str, object]:
     return {"token": f"sk-ant-oat01-{name}", "expires_at": expires_at}
 
 
-def test_a_registered_token_is_replaced_by_the_backends(
-    httpx_mock: HTTPXMock
-) -> None:
+def test_a_registered_token_is_replaced_by_the_backends(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(
         url=URL,
         match_headers={"Authorization": "Bearer backend-bearer"},
@@ -97,7 +95,7 @@ def test_the_backend_is_asked_again_only_near_expiry(
 
 
 def test_a_token_inside_the_margin_is_used_and_asked_for_again_soon(
-    httpx_mock: HTTPXMock
+    httpx_mock: HTTPXMock,
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 120))
     _register()
@@ -160,9 +158,7 @@ def test_an_answer_that_is_not_a_live_token_is_ignored(
     assert _lease().refresh_at == NOW + RETRY_SECONDS
 
 
-def test_an_answer_that_is_not_json_is_ignored(
-    httpx_mock: HTTPXMock
-) -> None:
+def test_an_answer_that_is_not_json_is_ignored(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(url=URL, text="<html>")
     _register()
 
@@ -170,9 +166,7 @@ def test_an_answer_that_is_not_json_is_ignored(
     assert _lease().refresh_at == NOW + RETRY_SECONDS
 
 
-def test_an_unreachable_backend_keeps_the_token(
-    httpx_mock: HTTPXMock
-) -> None:
+def test_an_unreachable_backend_keeps_the_token(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_exception(httpx.ConnectError("refused"), url=URL)
     _register()
 
@@ -256,9 +250,7 @@ def test_concurrent_callers_share_one_request(httpx_mock: HTTPXMock) -> None:
     assert len(httpx_mock.get_requests()) == 1
 
 
-def test_a_refused_token_is_renewed_at_once(
-    httpx_mock: HTTPXMock
-) -> None:
+def test_a_refused_token_is_renewed_at_once(httpx_mock: HTTPXMock) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     httpx_mock.add_response(url=URL, json=_token("b", NOW + 3600))
     _register()
@@ -268,9 +260,7 @@ def test_a_refused_token_is_renewed_at_once(
     assert federated_token.current(STARTED_WITH) == "sk-ant-oat01-b"
 
 
-def test_a_refusal_of_an_older_token_asks_nothing(
-    httpx_mock: HTTPXMock
-) -> None:
+def test_a_refusal_of_an_older_token_asks_nothing(httpx_mock: HTTPXMock) -> None:
     """Another caller already replaced the refused token."""
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     _register()
@@ -302,9 +292,7 @@ def test_only_federated_tokens_with_a_backend_are_kept_fresh(
 async def test_acurrent_returns_the_cached_token_without_asking(
     httpx_mock: HTTPXMock,
 ) -> None:
-    httpx_mock.add_response(
-        url=URL, json=_token("a", NOW + 3600)
-    )
+    httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     _register()
 
     assert await federated_token.acurrent(STARTED_WITH) == "sk-ant-oat01-a"
@@ -320,7 +308,7 @@ def _auth_error() -> litellm.exceptions.AuthenticationError:
 
 @pytest.mark.asyncio
 async def test_the_builtin_agent_retries_a_refused_token_with_a_new_one(
-    httpx_mock: HTTPXMock
+    httpx_mock: HTTPXMock,
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     httpx_mock.add_response(url=URL, json=_token("b", NOW + 3600))
