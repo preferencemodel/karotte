@@ -32,18 +32,16 @@ NOW = 1_800_000_000.0
 
 class Clock:
     def __init__(self) -> None:
-        self.now = NOW
+        self.now: float = NOW
 
     def time(self) -> float:
         return self.now
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     clock = Clock()
-    monkeypatch.setattr(
-        federated_token, "time", types.SimpleNamespace(time=clock.time)
-    )
+    monkeypatch.setattr(federated_token, "time", types.SimpleNamespace(time=clock.time))
     return clock
 
 
@@ -70,7 +68,7 @@ def _token(name: str, expires_at: float) -> dict[str, object]:
 
 
 def test_a_registered_token_is_replaced_by_the_backends(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_response(
         url=URL,
@@ -99,7 +97,7 @@ def test_the_backend_is_asked_again_only_near_expiry(
 
 
 def test_a_token_inside_the_margin_is_used_and_asked_for_again_soon(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 120))
     _register()
@@ -112,7 +110,7 @@ def test_a_token_inside_the_margin_is_used_and_asked_for_again_soon(
     "status_code", [404, 503], ids=["nothing to renew", "backend down"]
 )
 def test_the_run_keeps_its_token_when_the_backend_has_none(
-    httpx_mock: HTTPXMock, clock: Clock, status_code: int
+    httpx_mock: HTTPXMock, status_code: int
 ) -> None:
     """A 404 (an older backend, or a key it cannot renew) waits longer than a
     failed request before asking again; neither drops the token."""
@@ -153,7 +151,7 @@ def test_a_404_is_asked_about_again_later(httpx_mock: HTTPXMock, clock: Clock) -
     ],
 )
 def test_an_answer_that_is_not_a_live_token_is_ignored(
-    httpx_mock: HTTPXMock, clock: Clock, body: object
+    httpx_mock: HTTPXMock, body: object
 ) -> None:
     httpx_mock.add_response(url=URL, json=body)
     _register()
@@ -163,7 +161,7 @@ def test_an_answer_that_is_not_a_live_token_is_ignored(
 
 
 def test_an_answer_that_is_not_json_is_ignored(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_response(url=URL, text="<html>")
     _register()
@@ -173,7 +171,7 @@ def test_an_answer_that_is_not_json_is_ignored(
 
 
 def test_an_unreachable_backend_keeps_the_token(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_exception(httpx.ConnectError("refused"), url=URL)
     _register()
@@ -208,7 +206,6 @@ def test_without_a_readable_backend_token_nothing_is_asked(
     httpx_mock: HTTPXMock,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    clock: Clock,
     token_file: str,
 ) -> None:
     if token_file == "a-directory":
@@ -221,7 +218,7 @@ def test_without_a_readable_backend_token_nothing_is_asked(
     assert _lease().refresh_at == NOW + NOTHING_TO_RENEW_RETRY_SECONDS
 
 
-def test_a_malformed_backend_uri_keeps_the_token(clock: Clock) -> None:
+def test_a_malformed_backend_uri_keeps_the_token() -> None:
     federated_token.register(
         STARTED_WITH, "model", backend_uri="http://[::1", run_id="run-1"
     )
@@ -237,13 +234,15 @@ def test_concurrent_callers_share_one_request(httpx_mock: HTTPXMock) -> None:
         del request
         started.set()
         _ = release.wait(10)
-        return httpx.Response(200, json=_token("a", federated_token.time.time() + 3600))
+        return httpx.Response(200, json=_token("a", NOW + 3600))
 
     httpx_mock.add_callback(slow, url=URL)
     _register()
     seen: list[str | None] = []
     threads = [
-        threading.Thread(target=lambda: seen.append(federated_token.current(STARTED_WITH)))
+        threading.Thread(
+            target=lambda: seen.append(federated_token.current(STARTED_WITH))
+        )
         for _ in range(4)
     ]
     for thread in threads:
@@ -258,7 +257,7 @@ def test_concurrent_callers_share_one_request(httpx_mock: HTTPXMock) -> None:
 
 
 def test_a_refused_token_is_renewed_at_once(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     httpx_mock.add_response(url=URL, json=_token("b", NOW + 3600))
@@ -270,7 +269,7 @@ def test_a_refused_token_is_renewed_at_once(
 
 
 def test_a_refusal_of_an_older_token_asks_nothing(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     """Another caller already replaced the refused token."""
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
@@ -304,7 +303,7 @@ async def test_acurrent_returns_the_cached_token_without_asking(
     httpx_mock: HTTPXMock,
 ) -> None:
     httpx_mock.add_response(
-        url=URL, json=_token("a", federated_token.time.time() + 3600)
+        url=URL, json=_token("a", NOW + 3600)
     )
     _register()
 
@@ -321,7 +320,7 @@ def _auth_error() -> litellm.exceptions.AuthenticationError:
 
 @pytest.mark.asyncio
 async def test_the_builtin_agent_retries_a_refused_token_with_a_new_one(
-    httpx_mock: HTTPXMock, clock: Clock
+    httpx_mock: HTTPXMock
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     httpx_mock.add_response(url=URL, json=_token("b", NOW + 3600))
@@ -358,12 +357,13 @@ async def test_the_builtin_agent_retries_a_refused_token_with_a_new_one(
 
 
 def test_the_rubric_judge_retries_a_refused_token_with_a_new_one(
-    httpx_mock: HTTPXMock, clock: Clock, monkeypatch: pytest.MonkeyPatch
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     httpx_mock.add_response(url=URL, json=_token("a", NOW + 3600))
     httpx_mock.add_response(url=URL, json=_token("b", NOW + 3600))
     _register()
-    monkeypatch.setattr("karotte.judges.rubric_judge.time.sleep", lambda _: None)
+    sleeps: list[float] = []
+    monkeypatch.setattr("karotte.judges.rubric_judge.time.sleep", sleeps.append)
     reply = litellm.ModelResponse(
         choices=[{"message": {"role": "assistant", "content": "YES\nmet"}}]
     )

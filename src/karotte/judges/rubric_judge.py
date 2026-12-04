@@ -158,7 +158,9 @@ class RubricJudge(Judge):
 
         import litellm
 
-        response = cast(litellm.ModelResponse, _completion_with_retries(params, self.api_key))
+        response = cast(
+            litellm.ModelResponse, _completion_with_retries(params, self.api_key)
+        )
         choice = response.choices[0]
         content = choice.message.content
         if not content:
@@ -229,7 +231,7 @@ def _completion_with_retries(params: dict[str, Any], api_key: str | None) -> Any
             wait = llm_retry_wait(attempt, e)
             if wait is None:
                 raise
-            if isinstance(e, litellm.AuthenticationError) and renew_now(
+            if isinstance(e, litellm.exceptions.AuthenticationError) and renew_now(
                 api_key, params.get("api_key")
             ):
                 params["api_key"] = current(api_key)
