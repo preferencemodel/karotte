@@ -23,6 +23,8 @@ import aiohttp
 from aiohttp import web
 from loguru import logger
 
+from karotte.federated_token import acurrent, renew_now
+
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials
 
@@ -109,7 +111,13 @@ class ModelForwarder:
         return self.upstream + request.rel_url.path_qs
 
     async def _auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._api_key}"}
+        return {"Authorization": f"Bearer {await acurrent(self._api_key)}"}
+
+    def _renew(self, sent: Mapping[str, str]) -> bool:
+        """After a 401 to a request with ``sent`` headers: whether its key is a
+        renewed token that is now due again, so the request may be retried."""
+        token = sent.get("Authorization", "").removeprefix("Bearer ")
+        return renew_now(self._api_key, token)
 
     async def _forward(self, request: web.Request) -> web.StreamResponse:
         assert self._session is not None
@@ -124,18 +132,29 @@ class ModelForwarder:
             for k, v in request.headers.items()
             if k.lower() not in _DROPPED_REQUEST_HEADERS
         }
-        headers.update(await self._auth_headers())
-        try:
-            upstream = await self._session.request(
-                request.method,
-                target,
-                headers=headers,
-                data=request.content if request.body_exists else None,
-                allow_redirects=False,
-            )
-        except aiohttp.ClientError as e:
-            logger.warning("Model forwarder could not reach {}: {}", self.upstream, e)
-            return web.Response(status=502, text=f"karotte model forwarder: {e}")
+        # Read whole, so that a request refused for a stale token can be sent
+        # again.
+        body = await request.read() if request.body_exists else None
+        renewed = False
+        while True:
+            headers.update(await self._auth_headers())
+            try:
+                upstream = await self._session.request(
+                    request.method,
+                    target,
+                    headers=headers,
+                    data=body,
+                    allow_redirects=False,
+                )
+            except aiohttp.ClientError as e:
+                logger.warning(
+                    "Model forwarder could not reach {}: {}", self.upstream, e
+                )
+                return web.Response(status=502, text=f"karotte model forwarder: {e}")
+            if upstream.status != 401 or renewed or not self._renew(headers):
+                break
+            upstream.release()
+            renewed = True
 
         async with upstream:
             response = web.StreamResponse(

@@ -25,6 +25,7 @@ from karotte.agents.provider_chunks import (
     install_provider_chunk_taps,
     tap_provider_chunks,
 )
+from karotte.federated_token import acurrent, current, renew_now
 from karotte.model_spec import spec_for
 from karotte.providers import (
     TOOL_CALL_REPAIRS,
@@ -333,7 +334,7 @@ def _block_reason(
 
 
 def _provider_auth(config: EvaluationRunConfig) -> ProviderAuth:
-    return ProviderAuth(api_key=config.model_api_key)
+    return ProviderAuth(api_key=current(config.model_api_key))
 
 
 @final
@@ -364,11 +365,15 @@ class BuiltinSource:
     ) -> AsyncGenerator[Event]:
         unreachable_attempts = 0
         malformed_replies = 0
+        sent_key: str | None = None
         for attempt in range(1, LLM_RETRY_MAX_ATTEMPTS + 1):
             chunks: list[ModelResponseStream] = []
             provider_chunks = tap_provider_chunks()
 
             try:
+                # Renews a due federated token off the event loop, so that
+                # get_completion_params reads it without blocking.
+                sent_key = await acurrent(self.config.model_api_key)
                 response = await litellm.acompletion(
                     **self.get_completion_params(messages, tools)
                 )
@@ -388,6 +393,10 @@ class BuiltinSource:
                     )
 
             except Exception as e:
+                if isinstance(e, litellm.exceptions.AuthenticationError):
+                    # A renewed token was refused (revoked, or the clocks
+                    # disagree): the retry below asks the backend for another.
+                    _ = renew_now(self.config.model_api_key, sent_key)
                 if (
                     not self._omit_images
                     and _rejects_images(e)

@@ -25,6 +25,7 @@ from karotte.env_source import (
     single_task_id,
     uv_env,
 )
+from karotte.federated_token import register
 from karotte.forwarded_env import EXIT_ON_RUN_ERROR_ENV_VAR
 from karotte.hardware import container_run_args, default_runtime
 from karotte.judges import RubricJudge
@@ -549,6 +550,20 @@ def run(
         RubricJudge.default_model = run_config.resolved_rubric_judge_model
     if run_config.rubric_judge_api_key is not None:
         RubricJudge.default_api_key = run_config.rubric_judge_api_key
+    register(
+        run_config.model_api_key,
+        "model",
+        backend_uri=run_config.backend_uri,
+        run_id=run_config.run_id,
+    )
+    # A judge key equal to the model's shares its lease and is renewed as
+    # "model", which names the same key.
+    register(
+        run_config.rubric_judge_api_key,
+        "judge",
+        backend_uri=run_config.backend_uri,
+        run_id=run_config.run_id,
+    )
 
     # If we are already inside a container or should run uncontainerized, don't launch the TUI.
     # Just execute the run and stream to websocket

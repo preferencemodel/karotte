@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 import typer
@@ -850,6 +850,47 @@ def test_run_uses_the_preprocessed_config(monkeypatch: pytest.MonkeyPatch):
 
     preprocess.assert_called_once_with(parsed)
     assert RubricJudge.default_api_key == "from-preprocessor"
+
+
+@pytest.mark.usefixtures("in_karotte_image")
+def test_run_renews_the_preprocessed_keys():
+    """The keys are registered after preprocessing, which may decrypt them."""
+    parsed = EvaluationRunConfig(
+        run_id="r",
+        task_id="t",
+        model="m",
+        model_api_key="encrypted",
+        backend_uri="https://backend.example",
+    )
+    preprocessed = parsed.model_copy(
+        update={
+            "model_api_key": "sk-ant-oat01-model",
+            "rubric_judge_api_key": "sk-ant-oat01-judge",
+        }
+    )
+    with (
+        patch("karotte.cli.run.parse_config", return_value=parsed),
+        patch(
+            "karotte.cli.run.apply_run_config_preprocessors",
+            return_value=preprocessed,
+        ),
+        patch("karotte.cli.run.load_task", return_value=MagicMock()),
+        patch(
+            "karotte.mcp_servers.http_mcp_server.run_server",
+            return_value=MagicMock(__enter__=MagicMock(), __exit__=MagicMock()),
+        ),
+        patch("karotte.cli.run.anyio", run=MagicMock(return_value=None)),
+        patch("karotte.cli.run.build_configs", return_value=[preprocessed]),
+        patch("karotte.cli.run._run_without_ui"),
+        patch("karotte.cli.run.register") as register,
+    ):
+        run(config="{}", containerized=False, no_ui=True)
+
+    backend = {"backend_uri": "https://backend.example", "run_id": "r"}
+    assert register.call_args_list == [
+        call("sk-ant-oat01-model", "model", **backend),
+        call("sk-ant-oat01-judge", "judge", **backend),
+    ]
 
 
 @pytest.mark.usefixtures("in_karotte_image")
