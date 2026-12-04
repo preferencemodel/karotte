@@ -556,6 +556,8 @@ def run(
         backend_uri=run_config.backend_uri,
         run_id=run_config.run_id,
     )
+    # A judge key equal to the model's shares its lease and is renewed as
+    # "model", which names the same key.
     register(
         run_config.rubric_judge_api_key,
         "judge",

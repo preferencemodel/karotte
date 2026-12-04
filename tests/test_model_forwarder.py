@@ -7,9 +7,11 @@ import logging
 import math
 import socket
 import zlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
+
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -125,6 +127,31 @@ async def forwarder(upstream: str) -> AsyncIterator[ModelForwarder]:
     await forwarder.stop()
 
 
+async def _post_through(
+    handler: Callable[[web.Request], Awaitable[web.Response]], api_key: str
+) -> int:
+    """POST ``{}`` through a forwarder with ``api_key`` to an upstream that
+    answers with ``handler``; the status the agent gets."""
+    app = web.Application()
+    app.router.add_post("/v1/messages", handler)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    await web.SockSite(runner, sock).start()
+    forwarder = ModelForwarder(f"http://127.0.0.1:{sock.getsockname()[1]}", api_key)
+    _ = await forwarder.start()
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{forwarder.url}/v1/messages", data=b"{}"
+            ) as response:
+                return response.status
+    finally:
+        await forwarder.stop()
+        await runner.cleanup()
+
+
 class TestModelForwarder:
     @pytest.mark.asyncio
     async def test_listens_on_loopback(self, forwarder: ModelForwarder):
@@ -150,6 +177,48 @@ class TestModelForwarder:
             await forwarder.stop()
             federated_token.reset()
         assert seen["authorization"] == "Bearer sk-ant-oat01-new"
+
+    @pytest.mark.asyncio
+    async def test_a_refused_federated_token_is_renewed_and_sent_again(self):
+        """A 401 for the newest token asks for another and repeats the request,
+        body included; the agent sees only the second answer."""
+        seen: list[tuple[str | None, str]] = []
+
+        async def refuse_first(request: web.Request) -> web.Response:
+            seen.append((request.headers.get("Authorization"), await request.text()))
+            return web.json_response({}, status=401 if len(seen) == 1 else 200)
+
+        federated_token.reset()
+        federated_token.register(
+            "sk-ant-oat01-old", "model", backend_uri="https://b.example", run_id="r"
+        )
+        lease = federated_token._leases["sk-ant-oat01-old"]  # pyright: ignore[reportPrivateUsage]
+        lease.value, lease.refresh_at = "sk-ant-oat01-a", math.inf
+
+        def renew(_lease: object) -> None:
+            lease.value, lease.refresh_at = "sk-ant-oat01-b", math.inf
+
+        try:
+            with patch("karotte.federated_token._refresh", renew):
+                status = await _post_through(refuse_first, "sk-ant-oat01-old")
+        finally:
+            federated_token.reset()
+        assert status == 200
+        assert seen == [
+            ("Bearer sk-ant-oat01-a", "{}"),
+            ("Bearer sk-ant-oat01-b", "{}"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_401_for_a_plain_key_is_passed_on(self):
+        calls: list[str | None] = []
+
+        async def refuse(request: web.Request) -> web.Response:
+            calls.append(request.headers.get("Authorization"))
+            return web.json_response({}, status=401)
+
+        assert await _post_through(refuse, _KEY) == 401
+        assert calls == [f"Bearer {_KEY}"]
 
     @pytest.mark.asyncio
     async def test_relays_with_the_real_key(self, forwarder: ModelForwarder):

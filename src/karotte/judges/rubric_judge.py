@@ -5,7 +5,7 @@ from typing import Any, Final, TypedDict, cast, override
 
 from loguru import logger
 
-from karotte.federated_token import current
+from karotte.federated_token import current, renew_now
 from karotte.judges.judge import Judge
 from karotte.judges.rubric_context import AnswersContext, RubricContext
 from karotte.model_spec import ModelSpec, spec_for
@@ -158,7 +158,7 @@ class RubricJudge(Judge):
 
         import litellm
 
-        response = cast(litellm.ModelResponse, _completion_with_retries(params))
+        response = cast(litellm.ModelResponse, _completion_with_retries(params, self.api_key))
         choice = response.choices[0]
         content = choice.message.content
         if not content:
@@ -214,7 +214,9 @@ class RubricJudge(Judge):
         return decision.startswith("YES"), reasoning
 
 
-def _completion_with_retries(params: dict[str, Any]) -> Any:
+def _completion_with_retries(params: dict[str, Any], api_key: str | None) -> Any:
+    """``litellm.completion(**params)``, retried; ``api_key`` is the judge's
+    key as configured, whose renewed token ``params`` carries."""
     import litellm
 
     from karotte.agents.builtin_source import llm_retry_wait
@@ -227,6 +229,10 @@ def _completion_with_retries(params: dict[str, Any]) -> Any:
             wait = llm_retry_wait(attempt, e)
             if wait is None:
                 raise
+            if isinstance(e, litellm.AuthenticationError) and renew_now(
+                api_key, params.get("api_key")
+            ):
+                params["api_key"] = current(api_key)
             logger.warning(
                 "Rubric judge call failed: {cause}; retrying after {wait:.1f}s...",
                 cause=type(e).__name__,
