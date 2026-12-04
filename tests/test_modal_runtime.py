@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -469,6 +470,42 @@ class TestRun:
         assert transcript.read_text() == "{}"
         assert (out / "modal-test_artifacts" / "a.txt").read_text() == "artifact"
         assert not (out / "escape").exists()
+
+    def test_out_cannot_write_outside_its_destination(
+        self,
+        fake: FakeModal,
+        env_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        temp_root = tmp_path / "tmp"
+        temp_root.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
+
+        def build(tar: tarfile.TarFile) -> None:
+            _add_file(tar, "./transcript.json", b"{}")
+            _add_file(tar, "../../relative.txt", b"pwned")
+            _add_file(tar, str(temp_root / "absolute.txt"), b"pwned")
+
+        fake.out_tar = _out_tar(build)
+
+        transcript = self._run(env_dir, tmp_path)
+
+        assert transcript.read_text() == "{}"
+        assert list(temp_root.iterdir()) == []
+
+    def test_out_comes_back_readable(
+        self, fake: FakeModal, env_dir: Path, tmp_path: Path
+    ):
+        def build(tar: tarfile.TarFile) -> None:
+            _add_file(tar, "./transcript.json", b"{}")
+            _add_file(tar, "./unreadable.txt", b"secret", mode=0o000)
+
+        fake.out_tar = _out_tar(build)
+
+        transcript = self._run(env_dir, tmp_path)
+
+        assert (transcript.parent / "unreadable.txt").read_text() == "secret"
 
     def test_mounts_are_staged_for_the_guest(
         self, fake: FakeModal, env_dir: Path, tmp_path: Path

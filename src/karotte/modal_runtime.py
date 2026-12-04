@@ -557,6 +557,16 @@ def _plain_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
     return safe.replace(mode=member.mode & 0o777 | 0o400, deep=False)
 
 
+def _file_or_dir(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
+    """Regular files and directories; drops members that would land outside ``dest``."""
+    if member.islnk():
+        return None
+    try:
+        return _plain_member(member, dest)
+    except tarfile.FilterError:
+        return None
+
+
 def _stream(lines: Any, out: IO[str]) -> None:
     for line in lines:
         out.write(line)
@@ -573,12 +583,7 @@ def _copy_out(sandbox: Any, dest: Path) -> None:
         sandbox.filesystem.copy_to_local(OUT_TAR, local_tar)
         extracted = Path(tmp) / "out"
         with tarfile.open(local_tar) as archive:
-            archive.extractall(
-                extracted,
-                filter=lambda member, path: (
-                    member if member.isfile() or member.isdir() else None
-                ),
-            )
+            archive.extractall(extracted, filter=_file_or_dir)
         copy_plain(extracted, dest)
 
 
