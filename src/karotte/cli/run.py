@@ -13,7 +13,7 @@ import typer
 from loguru import logger
 from pydantic import ValidationError
 
-from karotte import Runtime, staged_mounts
+from karotte import Runtime, federated_token, staged_mounts
 from karotte.build import build_container, require_builder, require_runtime
 from karotte.container import is_containerized
 from karotte.env_source import (
@@ -549,6 +549,18 @@ def run(
         RubricJudge.default_model = run_config.resolved_rubric_judge_model
     if run_config.rubric_judge_api_key is not None:
         RubricJudge.default_api_key = run_config.rubric_judge_api_key
+    federated_token.register(
+        run_config.model_api_key,
+        "model",
+        backend_uri=run_config.backend_uri,
+        run_id=run_config.run_id,
+    )
+    federated_token.register(
+        run_config.rubric_judge_api_key,
+        "judge",
+        backend_uri=run_config.backend_uri,
+        run_id=run_config.run_id,
+    )
 
     # If we are already inside a container or should run uncontainerized, don't launch the TUI.
     # Just execute the run and stream to websocket

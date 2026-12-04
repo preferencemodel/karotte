@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import json
 import logging
+import math
 import socket
 import zlib
 from collections.abc import AsyncIterator, Callable
@@ -20,6 +21,7 @@ from yarl import URL
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials
 
+from karotte import federated_token
 from karotte.model_forwarder import (
     GeminiForwarder,
     ModelForwarder,
@@ -127,6 +129,27 @@ class TestModelForwarder:
     @pytest.mark.asyncio
     async def test_listens_on_loopback(self, forwarder: ModelForwarder):
         assert forwarder.url.startswith("http://127.0.0.1:")
+
+    @pytest.mark.asyncio
+    async def test_relays_the_newest_federated_token(self, upstream: str):
+        """A federated token the backend issued again goes upstream in place of
+        the one the forwarder was made with."""
+        federated_token.reset()
+        federated_token.register(
+            "sk-ant-oat01-old", "model", backend_uri="https://b.example", run_id="r"
+        )
+        lease = federated_token._leases["sk-ant-oat01-old"]  # pyright: ignore[reportPrivateUsage]
+        lease.value, lease.refresh_at = "sk-ant-oat01-new", math.inf
+        forwarder = ModelForwarder(upstream, "sk-ant-oat01-old")
+        _ = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{forwarder.url}/v1/echo") as response:
+                    seen = await response.json()
+        finally:
+            await forwarder.stop()
+            federated_token.reset()
+        assert seen["authorization"] == "Bearer sk-ant-oat01-new"
 
     @pytest.mark.asyncio
     async def test_relays_with_the_real_key(self, forwarder: ModelForwarder):

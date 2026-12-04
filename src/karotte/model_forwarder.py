@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 import aiohttp
 from aiohttp import web
 from loguru import logger
+from karotte import federated_token
 
 if TYPE_CHECKING:
     from google.auth.credentials import Credentials
@@ -109,7 +110,7 @@ class ModelForwarder:
         return self.upstream + request.rel_url.path_qs
 
     async def _auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._api_key}"}
+        return {"Authorization": f"Bearer {await federated_token.acurrent(self._api_key)}"}
 
     async def _forward(self, request: web.Request) -> web.StreamResponse:
         assert self._session is not None

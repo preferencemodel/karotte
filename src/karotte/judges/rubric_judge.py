@@ -5,6 +5,7 @@ from typing import Any, Final, TypedDict, cast, override
 
 from loguru import logger
 
+from karotte import federated_token
 from karotte.judges.judge import Judge
 from karotte.judges.rubric_context import AnswersContext, RubricContext
 from karotte.model_spec import ModelSpec, spec_for
@@ -170,7 +171,7 @@ class RubricJudge(Judge):
         """``api_key``, else a placeholder when a proxy is in use and litellm
         would find no key in the environment."""
         if self.api_key or not spec.requires_api_key:
-            return self.api_key
+            return federated_token.current(self.api_key)
         if not os.environ.get("KAROTTE_PROXY_URL"):
             return None
         import litellm
