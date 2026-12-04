@@ -21,11 +21,11 @@ from litellm import (
 from litellm.types.utils import ModelResponse, ModelResponseStream, StreamingChoices
 from loguru import logger
 
+from karotte.federated_token import acurrent, current
 from karotte.agents.provider_chunks import (
     install_provider_chunk_taps,
     tap_provider_chunks,
 )
-from karotte import federated_token
 from karotte.model_spec import spec_for
 from karotte.providers import (
     TOOL_CALL_REPAIRS,
@@ -334,7 +334,7 @@ def _block_reason(
 
 
 def _provider_auth(config: EvaluationRunConfig) -> ProviderAuth:
-    return ProviderAuth(api_key=federated_token.current(config.model_api_key))
+    return ProviderAuth(api_key=current(config.model_api_key))
 
 
 @final
@@ -372,7 +372,7 @@ class BuiltinSource:
             try:
                 # Renews a due federated token off the event loop, so that
                 # get_completion_params reads it without blocking.
-                _ = await federated_token.acurrent(self.config.model_api_key)
+                _ = await acurrent(self.config.model_api_key)
                 response = await litellm.acompletion(
                     **self.get_completion_params(messages, tools)
                 )

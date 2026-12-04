@@ -62,7 +62,8 @@ def test_a_token_inside_the_margin_is_replaced(httpx_mock: HTTPXMock) -> None:
     _register()
 
     assert federated_token.current(STARTED_WITH) == "sk-ant-oat01-a"
-    federated_token._leases[STARTED_WITH].refresh_at = 0  # the clock reached it
+    # The clock reaches the refresh time.
+    federated_token._leases[STARTED_WITH].refresh_at = 0  # pyright: ignore[reportPrivateUsage]
     assert federated_token.current(STARTED_WITH) == "sk-ant-oat01-b"
 
 
@@ -86,7 +87,7 @@ def test_a_failed_request_keeps_the_token_and_retries_later(
 
     before = time.time()
     assert federated_token.current(STARTED_WITH) == STARTED_WITH
-    assert federated_token._leases[STARTED_WITH].refresh_at >= before + RETRY_SECONDS
+    assert federated_token._leases[STARTED_WITH].refresh_at >= before + RETRY_SECONDS  # pyright: ignore[reportPrivateUsage]
 
 
 def test_without_a_backend_token_nothing_is_asked(

@@ -113,7 +113,7 @@ def _refresh(lease: _Lease) -> None:
             headers={"Authorization": f"Bearer {bearer}"},
             timeout=_REQUEST_TIMEOUT_SECONDS,
         )
-        if response.status_code == httpx.codes.NOT_FOUND:
+        if response.status_code == 404:
             logger.info(
                 "The backend issues no new {} model tokens; keeping the one the run started with",
                 lease.purpose,
