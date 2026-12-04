@@ -541,6 +541,20 @@ def run(
         )
         if problems:
             _print_and_abort("\n".join(problems))
+    if runtime == "boxd" and containerized and not is_containerized():
+        from karotte.boxd_runtime import boxd_problems
+
+        problems = boxd_problems(
+            required_hardware=load_task(run_config).required_hardware,
+            mounts=bool(mount),
+            plugin_paths=bool(plugin_path),
+            dev=dev,
+            keep_containers=keep_containers,
+            prepare_only=prepare_only,
+            proxy_url=proxy_url,
+        )
+        if problems:
+            _print_and_abort("\n".join(problems))
 
     if plugin_mounts:
         mount = [*(mount or []), *plugin_mounts]
@@ -834,6 +848,7 @@ def _run_without_ui(
     # on the worker threads — otherwise the process hangs and orphans the
     # containers. Stopping is also the right response to interrupting a real run.
     def exit_code(config: EvaluationRunConfig) -> int:
+        from karotte.boxd_runtime import BoxdRuntimeError
         from karotte.firecracker import FirecrackerError
         from karotte.modal_runtime import ModalError
 
@@ -841,7 +856,7 @@ def _run_without_ui(
             run_fn(config)
         except subprocess.CalledProcessError as e:
             return e.returncode
-        except (FirecrackerError, ModalError) as e:
+        except (FirecrackerError, ModalError, BoxdRuntimeError) as e:
             # One VM that can't start fails its run, not every run in the
             # invocation.
             logger.error(f"Run {config.run_id}: {e}")

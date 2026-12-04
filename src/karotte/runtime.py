@@ -9,6 +9,7 @@ Runtime = Literal[
     "apple-container",
     "firecracker",
     "modal",
+    "boxd",
 ]
 Engine = Literal["podman", "docker", "nerdctl", "container"]
 
@@ -35,6 +36,10 @@ def get_engine(runtime: Runtime) -> Engine:
     if runtime == "modal":
         raise ValueError(
             "The modal runtime builds and runs through Modal, not a local engine"
+        )
+    if runtime == "boxd":
+        raise ValueError(
+            "The boxd runtime builds and runs in a boxd machine, not a local engine"
         )
     engine = runtime.split(":")[0]
     assert engine in ("podman", "docker", "nerdctl", "container")

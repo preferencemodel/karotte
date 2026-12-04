@@ -24,6 +24,12 @@ def require_runtime(runtime: Runtime) -> None:
                 f"The modal runtime needs the Modal client. {INSTALL_HINT}"
             )
         return
+    if runtime == "boxd":
+        from karotte.boxd_runtime import INSTALL_HINT, boxd_installed
+
+        if not boxd_installed():
+            _exit_with_error(f"The boxd runtime needs the boxd client. {INSTALL_HINT}")
+        return
     engine = get_engine(runtime)
     if which(engine) is None:
         alternative = "docker" if engine != "docker" else "podman"
@@ -38,7 +44,7 @@ def require_builder(runtime: Runtime) -> None:
     docker needs buildx for `RUN --mount`; nerdctl builds through BuildKit's
     `buildctl`.
     """
-    if runtime == "modal":
+    if runtime in ("modal", "boxd"):
         return
     engine = get_engine(runtime)
     if engine == "docker" and not _buildx_available():
@@ -114,6 +120,18 @@ def get_container_build_command(
                 "Modal caches image layers itself; ignoring the build cache options"
             )
         return [sys.executable, "-m", "karotte.modal_runtime", "build", build_context]
+
+    if runtime == "boxd":
+        if build_secrets:
+            raise typer.BadParameter(
+                "The boxd runtime doesn't take build secrets yet.",
+                param_hint="--build-secret",
+            )
+        if cache_from or cache_to:
+            logger.warning(
+                "boxd keeps the build cache in the environment's snapshot; ignoring the build cache options"
+            )
+        return [sys.executable, "-m", "karotte.boxd_runtime", "build", build_context]
 
     secret_flags = [_secret_flag(s) for s in build_secrets]
     tag = tag or image_name()

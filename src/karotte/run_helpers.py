@@ -234,6 +234,17 @@ def run_containerized(
         )
         return
 
+    if runtime == "boxd":
+        from karotte.boxd_runtime import run_boxd
+
+        run_boxd(
+            run_config,
+            log_file=log_file,
+            build_context=build_context,
+            proxy_url=proxy_url,
+        )
+        return
+
     run_command, _ = get_container_run_command(
         run_config,
         runtime,
@@ -727,6 +738,12 @@ def stop_containers(runtime: Runtime, run_ids: list[str]) -> None:
         stop_sandboxes(run_ids)
         return
 
+    if runtime == "boxd":
+        from karotte.boxd_runtime import stop_machines
+
+        stop_machines(run_ids)
+        return
+
     names = [f"karotte_run_{run_id}" for run_id in run_ids]
     result = subprocess.run(
         [*_engine_command(runtime), "stop", *names], capture_output=True, text=True
@@ -768,6 +785,12 @@ def clean_up_old_containers(runtime: Runtime, run_ids: list[str]) -> None:
         from karotte.modal_runtime import clean_up_sandboxes
 
         clean_up_sandboxes(prefix)
+        return
+
+    if runtime == "boxd":
+        from karotte.boxd_runtime import clean_up_machines
+
+        clean_up_machines(prefix)
         return
 
     engine = _engine_command(runtime)
