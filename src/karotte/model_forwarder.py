@@ -111,9 +111,7 @@ class ModelForwarder:
         return self.upstream + request.rel_url.path_qs
 
     async def _auth_headers(self) -> dict[str, str]:
-        return {
-            "Authorization": f"Bearer {await acurrent(self._api_key)}"
-        }
+        return {"Authorization": f"Bearer {await acurrent(self._api_key)}"}
 
     async def _forward(self, request: web.Request) -> web.StreamResponse:
         assert self._session is not None

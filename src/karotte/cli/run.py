@@ -14,7 +14,6 @@ from loguru import logger
 from pydantic import ValidationError
 
 from karotte import Runtime, staged_mounts
-from karotte.federated_token import register
 from karotte.build import build_container, require_builder, require_runtime
 from karotte.container import is_containerized
 from karotte.env_source import (
@@ -26,6 +25,7 @@ from karotte.env_source import (
     single_task_id,
     uv_env,
 )
+from karotte.federated_token import register
 from karotte.forwarded_env import EXIT_ON_RUN_ERROR_ENV_VAR
 from karotte.hardware import container_run_args, default_runtime
 from karotte.judges import RubricJudge
