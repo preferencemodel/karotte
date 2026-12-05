@@ -343,6 +343,8 @@ CLI agents differ from `builtin` in a few ways:
   The location is `VERTEXAI_LOCATION` or `VERTEX_LOCATION`, or `global` if neither is set.
   It needs `google-auth`, which `karotte[gcs]` installs.
   It only passes on calls that generate content, so agy can't use those credentials for anything else.
+  It also refuses a call that names a file by URI, cached content or a retrieval store, because Vertex AI would read those with the same credentials.
+  agy sends its files inline, so this doesn't limit it.
 - Its shell and file tools replace `bash`, `view_lines_in_file`, `view_image_file` and `replace_in_file`.
   The transcript records them under agy's names, such as `run_command`, `view_file` and `write_to_file`, and the task's tools as `mcp__karotte__<tool>`.
   Some of agy's tool results are summaries: for `view_file`, the transcript shows the file's size rather than its content.

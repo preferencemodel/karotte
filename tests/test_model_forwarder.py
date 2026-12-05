@@ -7,9 +7,9 @@ import logging
 import math
 import socket
 import zlib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import patch
 
 import aiohttp
@@ -45,6 +45,21 @@ async def _echo(request: web.Request) -> web.Response:
             "goog_api_key": request.headers.get("x-goog-api-key"),
             "user_project": request.headers.get("x-goog-user-project"),
             "custom": request.headers.get("x-custom"),
+            "body": (await request.read()).decode(),
+        },
+        status=201,
+    )
+
+
+async def _echo_request(request: web.Request) -> web.Response:
+    """As ``_echo``, with every header the upstream was sent."""
+    return web.json_response(
+        {
+            "path_qs": request.rel_url.path_qs,
+            "authorization": request.headers.get("Authorization"),
+            "goog_api_key": request.headers.get("x-goog-api-key"),
+            "user_project": request.headers.get("x-goog-user-project"),
+            "headers": {k.lower(): v for k, v in request.headers.items()},
             "body": (await request.read()).decode(),
         },
         status=201,
@@ -106,7 +121,7 @@ async def upstream() -> AsyncIterator[str]:
     app.router.add_post("/v1/limited", _rate_limited)
     app.router.add_post("/v1/limited-gzip", _rate_limited_gzip)
     app.router.add_route("*", "/v1beta/{tail:.*}", _echo)
-    app.router.add_route("*", "/v1/projects/{tail:.*}", _echo)
+    app.router.add_route("*", "/v1/projects/{tail:.*}", _echo_request)
     app.router.add_get("/v1/stream", _stream)
     app.router.add_get("/v1/endless", _endless)
     runner = web.AppRunner(app, auto_decompress=False)
@@ -529,6 +544,7 @@ class TestVertexForwarder:
             ("GET", "/v1beta/models/gemini-4-argon:generateContent"),
             ("POST", "/v1beta/models/gemini-4-argon:predict"),
             ("POST", "/v1beta/models/a/b:generateContent"),
+            ("POST", "/v1beta/models/..:generateContent"),
             ("POST", "/v1beta/models/..%2F..%2Fendpoints%2F1:generateContent"),
         ],
     )
@@ -549,6 +565,155 @@ class TestVertexForwarder:
         finally:
             await forwarder.stop()
         assert credentials.refreshes == 0
+
+    @staticmethod
+    async def _send(
+        upstream: str,
+        body: bytes,
+        *,
+        query: str = "",
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        """Post ``body`` through a forwarder; the status and, when it was
+        passed on, what the upstream was sent."""
+        forwarder = VertexForwarder(
+            "proj", "global", _as_credentials(_Credentials()), upstream=upstream
+        )
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession(auto_decompress=False) as session:
+                async with session.post(
+                    f"{url}/v1beta/models/gemini-4-argon:generateContent{query}",
+                    data=body,
+                    headers=headers,
+                ) as response:
+                    sent = await response.json() if response.status == 201 else {}
+                    return response.status, sent
+        finally:
+            await forwarder.stop()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "request_body",
+        [
+            {"contents": [{"parts": [{"fileData": {"fileUri": "gs://bucket/o"}}]}]},
+            {"contents": [{"parts": [{"file_data": {"file_uri": "gs://bucket/o"}}]}]},
+            {"contents": [{"parts": [{"fileData": {"FILE_URI": "gs://bucket/o"}}]}]},
+            {"contents": [{"parts": [{"fileData": {"fileUri": "https://storage/o"}}]}]},
+            {"cachedContent": "projects/proj/locations/global/cachedContents/1"},
+            {"tools": [{"retrieval": {"vertexAiSearch": {"datastore": "d"}}}]},
+        ],
+        ids=[
+            "file-uri",
+            "file-uri-snake-case",
+            "another-spelling",
+            "web-uri",
+            "cached-content",
+            "retrieval",
+        ],
+    )
+    async def test_refuses_a_request_that_names_something_in_the_project(
+        self, upstream: str, request_body: dict[str, object]
+    ):
+        """Vertex AI would read it with the forwarder's credentials and hand
+        the agent what it says."""
+        status, _ = await self._send(upstream, json.dumps(request_body).encode())
+
+        assert status == 403
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("body", "content_type"),
+        [
+            (b'{"cachedContent": "c", "cachedContent": null}', "application/json"),
+            (b'{"a": {"fileData": {"fileUri": "gs://b/o"}, "fileData": {}}}', None),
+            # Fields by position: no keys to check.
+            (b'[[null, ["text/plain", "gs://b/o"]]]', "application/json+protobuf"),
+            (b"not json", "application/json"),
+        ],
+        ids=["key-twice", "nested-key-twice", "positional", "not-json"],
+    )
+    async def test_refuses_a_body_it_cannot_check_as_the_upstream_would_read_it(
+        self, upstream: str, body: bytes, content_type: str | None
+    ):
+        headers = {"Content-Type": content_type} if content_type else None
+
+        status, _ = await self._send(upstream, body, headers=headers)
+
+        assert status == 403
+
+    @pytest.mark.asyncio
+    async def test_passes_on_inline_data_and_web_search(self, upstream: str):
+        request_body = {
+            "contents": [
+                {
+                    "parts": [
+                        {"inlineData": {"mimeType": "image/png", "data": "aGk="}},
+                        {"text": "what is this?"},
+                    ]
+                }
+            ],
+            "tools": [{"googleSearch": {}}],
+        }
+
+        status, sent = await self._send(upstream, json.dumps(request_body).encode())
+
+        assert status == 201
+        assert json.loads(sent["body"]) == request_body
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("encoding", "compress"),
+        [("gzip", gzip.compress), ("deflate", zlib.compress)],
+    )
+    async def test_sends_what_it_checked_not_the_agents_own_bytes(
+        self, upstream: str, encoding: str, compress: Callable[[bytes], bytes]
+    ):
+        """A compressed body is read, checked and sent on plain; an escaped key
+        is sent as the key it spells."""
+        body = compress(b'{ "c\\u006fntents" : [ ] }')
+
+        status, sent = await self._send(
+            upstream, body, headers={"Content-Encoding": encoding}
+        )
+
+        assert status == 201
+        assert sent["body"] == '{"contents": []}'
+        assert "content-encoding" not in sent["headers"]
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_body_in_an_encoding_it_cannot_read(self, upstream: str):
+        status, _ = await self._send(
+            upstream, b"{}", headers={"Content-Encoding": "br"}
+        )
+
+        assert status == 403
+
+    @pytest.mark.asyncio
+    async def test_only_what_it_names_of_the_agents_request_reaches_vertex(
+        self, upstream: str
+    ):
+        """A content type, header or query option of the agent's could change
+        how Vertex AI reads the body that was checked."""
+        status, sent = await self._send(
+            upstream,
+            b"{}",
+            query="?alt=sse&%24ct=application/json%2Bprotobuf&key=abc&alt=proto",
+            headers={
+                "Content-Type": "application/json+protobuf",
+                "X-HTTP-Method-Override": "GET",
+                "x-goog-user-project": "another-project",
+                "X-Goog-Api-Client": "agent/1.0",
+            },
+        )
+
+        assert status == 201
+        assert sent["path_qs"].endswith(":generateContent?alt=sse")
+        assert sent["headers"]["content-type"] == "application/json"
+        assert sent["headers"]["x-goog-api-client"] == "agent/1.0"
+        assert "x-http-method-override" not in sent["headers"]
+        # The credentials' own, not the agent's.
+        assert sent["headers"]["x-goog-user-project"] == "quota-project"
 
     @pytest.mark.parametrize(
         ("location", "host"),
