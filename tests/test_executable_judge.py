@@ -403,3 +403,49 @@ def test_does_not_hand_the_script_its_stdin(
 
     assert evaluation.score == 1
     assert "''" in evaluation.metadata["stdout"]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        '{"score": NaN, "metadata": {}}',
+        '{"score": Infinity, "metadata": {}}',
+        '{"score": null, "metadata": {}}',
+        '{"score": "1", "metadata": {}}',
+        '{"score": 1, "metadata": null}',
+        '[{"score": 1, "metadata": {}}]',
+        '{"score": 1' + "0" * 400 + ', "metadata": {}}',
+    ],
+)
+def test_malformed_result_scores_zero(
+    tmp_path: Path, transcript: Transcript, result: str
+) -> None:
+    script = tmp_path / "scoring_script.py"
+    script.write_text(f"import sys\nopen(sys.argv[-1], 'w').write({result!r})\n")
+    executable_judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), "score_output.json"]
+    )
+
+    evaluation = executable_judge.evaluate(transcript)
+    assert evaluation.score == 0
+    assert not evaluation.continue_task
+    assert "json_read_error" in evaluation.metadata
+
+
+@pytest.mark.parametrize("score", [0.5, 1, True])
+def test_well_formed_result_keeps_its_score(
+    tmp_path: Path, transcript: Transcript, score: float
+) -> None:
+    script = tmp_path / "scoring_script.py"
+    script.write_text(
+        "import json, sys\n"
+        + f"json.dump({{'score': {score!r}, 'metadata': {{'n': 1}}}}, open(sys.argv[-1], 'w'))\n"
+    )
+    executable_judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), "score_output.json"]
+    )
+
+    evaluation = executable_judge.evaluate(transcript)
+    assert evaluation.score == score
+    assert evaluation.continue_task
+    assert evaluation.metadata["n"] == "1"
