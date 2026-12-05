@@ -121,6 +121,36 @@ class TestApiKeyResolution:
 
         assert config.model_api_key is None
 
+    def test_a_fake_model_that_hands_over_needs_a_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
+
+        config = parse_config(
+            _config_json(
+                model="openai/gpt-5.5",
+                use_fake_model=True,
+                continue_after_fake_model=True,
+            )
+        )
+
+        assert config.model_api_key == "sk-openai"
+
+    def test_a_fake_model_that_hands_over_aborts_without_a_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.delenv("MISSING_KEY", raising=False)
+
+        with pytest.raises(typer.Abort):
+            parse_config(
+                _config_json(
+                    model="openai/gpt-5.5",
+                    model_api_key="$MISSING_KEY",
+                    use_fake_model=True,
+                    continue_after_fake_model=True,
+                )
+            )
+
     def test_an_explicit_reference_wins(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("OPENAI_API_KEY", "sk-openai")
         monkeypatch.setenv("MY_KEY", "sk-mine")

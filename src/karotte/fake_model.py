@@ -1,11 +1,9 @@
-from karotte.agents import FakeSource, MessageLoopAgent
-from karotte.evaluation_runner import EvaluationRunner
+from karotte.agents import Agent, BuiltinAgent, FakeSource, MessageLoopAgent
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 
 
-def setup_fake_model(
-    evaluation_runner: EvaluationRunner, config: EvaluationRunConfig
-) -> None:
+def fake_model_agent(config: EvaluationRunConfig) -> Agent:
+    """The agent that replays the environment's `get_messages`."""
     try:
         from environment.fake_model import (  # pyright: ignore[reportMissingImports]
             get_messages,
@@ -17,4 +15,7 @@ def setup_fake_model(
         )
         raise RuntimeError(msg) from e
 
-    evaluation_runner._agent = MessageLoopAgent(FakeSource(get_messages(config)))  # pyright: ignore[reportPrivateUsage]
+    messages = get_messages(config)
+    if config.continue_after_fake_model:
+        return BuiltinAgent(config, replay=messages)
+    return MessageLoopAgent(FakeSource(messages))

@@ -490,3 +490,46 @@ def test_agent_config_env_rejects_what_a_process_environment_cant_hold(
 ):
     with pytest.raises(ValidationError, match="agent_config.env"):
         _ = _config_with_agent_env(agent="claude-code", agent_config={"env": env})
+
+
+class TestContinueAfterFakeModel:
+    def _config(self, **overrides: Any) -> EvaluationRunConfig:
+        return EvaluationRunConfig.model_validate(
+            {
+                "run_id": "r",
+                "task_id": "t",
+                "model": "claude-opus-5",
+                "use_fake_model": True,
+                "continue_after_fake_model": True,
+                **overrides,
+            }
+        )
+
+    def test_off_by_default(self):
+        config = EvaluationRunConfig(run_id="r", task_id="t", model="m")
+        assert not config.continue_after_fake_model
+
+    def test_needs_the_fake_model(self):
+        with pytest.raises(ValidationError, match="needs use_fake_model"):
+            _ = self._config(use_fake_model=False)
+
+    @pytest.mark.parametrize(
+        "fields", [{"agent": "claude-code"}, {"agent": "external"}, {"model": "pt/x"}]
+    )
+    def test_needs_the_builtin_agent(self, fields: dict[str, Any]):
+        with pytest.raises(ValidationError, match="builtin agent"):
+            _ = self._config(**fields)
+
+    def test_sends_reasoning_effort(self):
+        assert self._config(reasoning_effort="max").applied_reasoning_effort == "max"
+
+    def test_validates_temperature(self):
+        with pytest.raises(ValidationError, match="takes no temperature"):
+            _ = self._config(temperature=0.3)
+
+    def test_the_model_judges(self):
+        assert self._config().resolved_rubric_judge_model == "claude-opus-5"
+
+    def test_agent_config_env_is_rejected(self):
+        with pytest.raises(ValidationError, match="agent_config.env can't be applied"):
+            _ = self._config(agent_config={"env": {"A": "1"}})

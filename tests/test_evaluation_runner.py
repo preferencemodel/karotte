@@ -4255,7 +4255,7 @@ class TestTemperatureNeedsAnAgentThatSendsIt:
         with pytest.raises(ValueError, match="no-temp agent"):
             _ = EvaluationRunner(config, _NoStepsTask(config))
 
-    @pytest.mark.usefixtures("no_temp_agent")
+    @pytest.mark.usefixtures("no_temp_agent", "no_fake_messages")
     def test_a_fake_model_run_ignores_the_agent(
         self, sample_config: EvaluationRunConfig
     ):
@@ -4302,7 +4302,7 @@ class TestTurnLimitNeedsAnAgentThatEnforcesIt:
         ):
             _ = EvaluationRunner(config, _NoStepsTask(config))
 
-    @pytest.mark.usefixtures("no_turns_agent")
+    @pytest.mark.usefixtures("no_turns_agent", "no_fake_messages")
     def test_a_fake_model_run_ignores_the_agent(
         self, sample_config: EvaluationRunConfig
     ):
@@ -4328,6 +4328,7 @@ def test_an_agent_env_that_clashes_fails_before_the_run_starts(
         _ = EvaluationRunner(config, _NoStepsTask(config))
 
 
+@pytest.mark.usefixtures("no_fake_messages")
 def test_a_fake_model_run_ignores_an_agent_env_that_clashes(
     sample_config: EvaluationRunConfig,
 ):
@@ -4340,6 +4341,21 @@ def test_a_fake_model_run_ignores_an_agent_env_that_clashes(
         }
     )
     _ = EvaluationRunner(config, _NoStepsTask(config))
+
+
+@pytest.mark.usefixtures("no_fake_messages")
+def test_a_fake_model_run_keeps_the_student_off_mcp(
+    sample_config: EvaluationRunConfig,
+):
+    config = sample_config.model_copy(
+        update={
+            "agent": "claude-code",
+            "model": "claude-opus-5",
+            "use_fake_model": True,
+        }
+    )
+    runner = EvaluationRunner(config, _NoStepsTask(config))
+    assert not runner.allows_student_mcp_access
 
 
 @pytest.mark.asyncio

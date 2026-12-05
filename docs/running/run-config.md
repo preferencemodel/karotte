@@ -291,7 +291,7 @@ CLI agents differ from `builtin` in a few ways:
 - The student can read these variables, so don't put secrets in them.
   The transcript records them too, in its `task_started` event.
 - `builtin` and `external` run no process of their own, so a run config that sets `env` for them is rejected.
-  A `use_fake_model` run is the exception: it accepts `env` and ignores it.
+  A `use_fake_model` run is the exception: it accepts `env` and ignores it, unless it sets `continue_after_fake_model`.
 
 `grok-build` specifics:
 
@@ -394,6 +394,16 @@ A message with text and no tool calls ends the step, so finish each step with on
 If the list runs out, the run fails.
 
 `use_fake_model` takes the place of whatever agent the config names.
+
+### Continue with a real model
+
+Set `continue_after_fake_model` to `true` as well to let `model` take every turn after the list runs out, mid-step or in a later step.
+Use it to replay the start of a transcript and see how a model carries on from there.
+The model sees the replayed messages as its own earlier turns.
+The tool calls in them run again, so the model only picks up the same state if your tools return the same results.
+
+The run then needs `model`'s API key, applies `temperature` and `reasoning_effort`, and judges rubrics with `model` like any other run.
+It needs the builtin agent.
 
 ## Model endpoints and proxies
 
