@@ -100,7 +100,7 @@ def _resolve_model_api_key(
     run_config: EvaluationRunConfig, prepare_only: bool
 ) -> EvaluationRunConfig:
     key = run_config.model_api_key
-    if key is None and run_config.use_fake_model:
+    if key is None and not run_config.calls_model:
         return run_config
     env_var = key_env_var(key, run_config.model)
     if env_var is None:
@@ -109,7 +109,7 @@ def _resolve_model_api_key(
         _warn_if_guessed(run_config.model, env_var, "model_api_key")
     value = os.environ.get(env_var)
     if value is None:
-        if run_config.use_fake_model or prepare_only:
+        if not run_config.calls_model or prepare_only:
             return run_config
         if key is None:
             _print_and_abort(
@@ -564,16 +564,12 @@ async def run_non_containerized(
     run_config: EvaluationRunConfig, task: Task
 ) -> ErrorEvent | None:
     """Run the task in this process and return the error the run ended in, if any."""
-    from karotte.fake_model import setup_fake_model
     from karotte.schemas.transcript import Event as TaskEvent
     from karotte.transcript_streaming.stream_transcript_to_backend import (
         stream_transcript_to_backend,
     )
 
     runner = _set_up_runner(run_config, task)
-
-    if run_config.use_fake_model:
-        setup_fake_model(runner, run_config)
 
     last_error: ErrorEvent | None = None
     final_status: str | None = None

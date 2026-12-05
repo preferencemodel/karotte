@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from karotte.evaluation_runner import EvaluationRunner
-from karotte.fake_model import setup_fake_model
 from karotte.load_tasks import load_task
 from karotte.mcp_servers.http_mcp_server import HttpMcpServer
 from karotte.schemas.chat import (
@@ -20,6 +19,7 @@ from karotte.schemas.transcript import (
     TaskCompletedEvent,
     TaskStartedEvent,
 )
+from tests.conftest import install_fake_messages
 
 
 @pytest.mark.asyncio
@@ -33,30 +33,19 @@ async def test_fake_model(
         task_id="test-task",
         model="fake-model",
         model_api_key="fake-api-key",
+        use_fake_model=True,
         mcp_server_config=HttpMcpServerConfig(port=mcp_server.config.port),
         transcript_file=transcript_file.as_posix(),
     )
 
-    # Mock the environment module with test messages
     test_messages = [
         Message(role="assistant", content="Here is the answer: 42."),
         Message(role="assistant", content="And another answer: 43."),
     ]
 
-    # Create a mock environment module
-    from types import ModuleType
-
-    mock_env_fake_model = ModuleType("environment.fake_model")
-    mock_env_fake_model.get_messages = lambda _: test_messages  # pyright: ignore[reportAttributeAccessIssue, reportUnknownLambdaType]
-
-    import sys
-
-    sys.modules["environment.fake_model"] = mock_env_fake_model
-    monkeypatch.setitem(sys.modules, "environment.fake_model", mock_env_fake_model)
+    install_fake_messages(monkeypatch, test_messages)
 
     runner = EvaluationRunner(config, load_task(config))
-
-    setup_fake_model(runner, config)
 
     run_state: RunState | None = None
     async for event in runner.run():
@@ -81,12 +70,10 @@ async def test_step_ending_empty_message_is_not_treated_as_a_stalled_turn(
         task_id="test-task",
         model="fake-model",
         model_api_key="fake-api-key",
+        use_fake_model=True,
         mcp_server_config=HttpMcpServerConfig(port=mcp_server.config.port),
         transcript_file=(tmp_path / "transcript.json").as_posix(),
     )
-
-    import sys
-    from types import ModuleType
 
     test_messages = [
         Message(role="assistant", content="Here is the answer: 42."),
@@ -103,12 +90,9 @@ async def test_step_ending_empty_message_is_not_treated_as_a_stalled_turn(
         ),
         Message(role="assistant", content=""),
     ]
-    mock_env_fake_model = ModuleType("environment.fake_model")
-    mock_env_fake_model.get_messages = lambda _: test_messages  # pyright: ignore[reportAttributeAccessIssue, reportUnknownLambdaType]
-    monkeypatch.setitem(sys.modules, "environment.fake_model", mock_env_fake_model)
+    install_fake_messages(monkeypatch, test_messages)
 
     runner = EvaluationRunner(config, load_task(config))
-    setup_fake_model(runner, config)
 
     events = [event async for event in runner.run()]
 
@@ -131,21 +115,14 @@ async def test_raises_error_if_not_enough_messages_defined(
         task_id="test-task",
         model="fake-model",
         model_api_key="fake-api-key",
+        use_fake_model=True,
         mcp_server_config=HttpMcpServerConfig(port=mcp_server.config.port),
         transcript_file=transcript_file.as_posix(),
     )
 
-    # Create a mock environment module with empty messages
-    import sys
-    from types import ModuleType
-
-    mock_env_fake_model = ModuleType("environment.fake_model")
-    mock_env_fake_model.get_messages = lambda _: []  # pyright: ignore[reportAttributeAccessIssue, reportUnknownLambdaType]
-    monkeypatch.setitem(sys.modules, "environment.fake_model", mock_env_fake_model)
+    install_fake_messages(monkeypatch, [])
 
     runner = EvaluationRunner(config, load_task(config))
-
-    setup_fake_model(runner, config)
 
     events = []
     async for event in runner.run():

@@ -107,6 +107,10 @@ class EvaluationRunConfig(BaseModel):
     use_fake_model: bool = False
     """Whether to use a fake model for evaluation."""
 
+    continue_after_fake_model: bool = False
+    """With ``use_fake_model``, let ``model`` play every turn after the fake
+    messages run out."""
+
     extra_config: dict[Any, Any] | None = None
     """Custom configuration that allows hyperparameter search on tasks without
     having to rebuild the container image."""
@@ -134,11 +138,28 @@ class EvaluationRunConfig(BaseModel):
         self._validate_str_or_str_list("extra_artifact_paths")
         return self
 
+    @property
+    def calls_model(self) -> bool:
+        """Whether any turn goes to ``model``."""
+        return not self.use_fake_model or self.continue_after_fake_model
+
+    @model_validator(mode="after")
+    def validate_continue_after_fake_model(self) -> Self:
+        if not self.continue_after_fake_model:
+            return self
+        if not self.use_fake_model:
+            msg = "continue_after_fake_model needs use_fake_model"
+            raise ValueError(msg)
+        if self.resolved_agent != "builtin":
+            msg = "continue_after_fake_model needs the builtin agent"
+            raise ValueError(msg)
+        return self
+
     @model_validator(mode="after")
     def validate_agent_env(self) -> Self:
         if (
             self.agent_config.env
-            and not self.use_fake_model
+            and self.calls_model
             and self.resolved_agent in ("builtin", "external")
         ):
             msg = (
@@ -246,7 +267,7 @@ class EvaluationRunConfig(BaseModel):
         or a training checkpoint, which can't judge."""
         if self.rubric_judge_model is not None:
             return self.rubric_judge_model
-        if self.use_fake_model or self.is_special_training_model:
+        if not self.calls_model or self.is_special_training_model:
             return None
         return self.model
 
@@ -258,13 +279,13 @@ class EvaluationRunConfig(BaseModel):
         None where nothing is sent: the external agent drives its own inference,
         a fake-model run reaches no provider, and plenty of models take no
         effort parameter at all."""
-        if self.use_fake_model or self.resolved_agent == "external":
+        if not self.calls_model or self.resolved_agent == "external":
             return None
         return spec_for(self.model).reasoning_effort_value(self.reasoning_effort)
 
     @model_validator(mode="after")
     def validate_temperature(self) -> Self:
-        if self.temperature is None or self.use_fake_model:
+        if self.temperature is None or not self.calls_model:
             return self
         if self.resolved_agent == "external":
             msg = "temperature can't be applied by the external agent"

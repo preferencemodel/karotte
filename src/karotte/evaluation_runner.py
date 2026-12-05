@@ -29,6 +29,7 @@ from karotte.confinement import (
 )
 from karotte.container import is_containerized
 from karotte.durable_write import write_durably
+from karotte.fake_model import fake_model_agent
 from karotte.mcp_servers.resource_sampler import ResourceSampler
 from karotte.protected_store import ProtectedStore
 from karotte.save_artifact import save_artifact
@@ -68,22 +69,24 @@ class EvaluationRunner:
         self._agent: Agent = self._make_agent()
         if (
             config.temperature is not None
-            and not config.use_fake_model
+            and config.calls_model
             and not self._agent.supports_temperature
         ):
             msg = f"temperature can't be applied by the {config.resolved_agent} agent"
             raise ValueError(msg)
         if (
             config.turn_limit is not None
-            and not config.use_fake_model
+            and config.calls_model
             and not self._agent.supports_turn_limit
         ):
             msg = f"turn_limit can't be enforced by the {config.resolved_agent} agent"
             raise ValueError(msg)
-        if isinstance(self._agent, CliAgent) and not config.use_fake_model:
+        if isinstance(self._agent, CliAgent) and config.calls_model:
             self._agent.check_agent_env()
 
     def _make_agent(self) -> Agent:
+        if self.config.use_fake_model:
+            return fake_model_agent(self.config)
         match self.config.resolved_agent:
             case "builtin":
                 return BuiltinAgent(self.config)

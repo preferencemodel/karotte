@@ -15,9 +15,7 @@ import copy
 import json
 import os
 import re
-import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any, final, override
 
 import pytest
@@ -33,7 +31,6 @@ from litellm.types.utils import Function as LiteLlmFunction
 
 from karotte import Step, Task
 from karotte.evaluation_runner import EvaluationRunner
-from karotte.fake_model import setup_fake_model
 from karotte.judges.always_pass_judge import AlwaysPassJudge
 from karotte.judges.regex_judge import RegexJudge
 from karotte.mcp_servers.http_mcp_server import HttpMcpServer
@@ -47,6 +44,7 @@ from karotte.schemas.transcript import (
     TaskCompletedEvent,
     ToolCallCompletedEvent,
 )
+from tests.conftest import install_fake_messages
 
 _RESOURCE_DIR = Path(__file__).parent / "resources"
 _GOLDEN_DIR = _RESOURCE_DIR / "golden"
@@ -178,19 +176,6 @@ def _make_config(
     return EvaluationRunConfig(**kwargs)
 
 
-def _install_fake_messages(
-    monkeypatch: pytest.MonkeyPatch, messages: list[Message]
-) -> None:
-    """Provide `environment.fake_model.get_messages` the way a real env does."""
-
-    def get_messages(_config: EvaluationRunConfig) -> list[Message]:
-        return messages
-
-    module = ModuleType("environment.fake_model")
-    module.get_messages = get_messages  # pyright: ignore[reportAttributeAccessIssue]
-    monkeypatch.setitem(sys.modules, "environment.fake_model", module)
-
-
 def _tool_call(
     call_id: str, name: str, arguments: str
 ) -> ChatCompletionMessageToolCall:
@@ -207,9 +192,8 @@ async def _run_to_completion(
     monkeypatch: pytest.MonkeyPatch,
     messages: list[Message],
 ) -> list[Event]:
-    _install_fake_messages(monkeypatch, messages)
+    install_fake_messages(monkeypatch, messages)
     runner = EvaluationRunner(config, task)
-    setup_fake_model(runner, config)
     return [event async for event in runner.run()]
 
 
@@ -562,3 +546,126 @@ async def test_run_passes_when_judges_match(
 
     completed = _events_of_type(events, TaskCompletedEvent)
     assert completed[0].status == "passed"
+
+
+def _text_turn(text: str) -> list[ModelResponseStream]:
+    return [
+        _stream_chunk(LiteLlmDelta(role="assistant", content=text)),
+        _stream_chunk(
+            LiteLlmDelta(),
+            finish_reason="stop",
+            usage=Usage(prompt_tokens=10, completion_tokens=2, total_tokens=12),
+        ),
+    ]
+
+
+def _script_model(
+    monkeypatch: pytest.MonkeyPatch, texts: list[str]
+) -> list[dict[str, Any]]:
+    monkeypatch.delenv("KAROTTE_PROXY_URL", raising=False)
+    turns = iter(texts)
+    captured: list[dict[str, Any]] = []
+
+    async def scripted_acompletion(**kwargs: Any) -> _ScriptedStream:
+        captured.append(copy.deepcopy(kwargs))
+        return _ScriptedStream(_text_turn(next(turns)))
+
+    monkeypatch.setattr("litellm.acompletion", scripted_acompletion)
+    return captured
+
+
+@pytest.mark.asyncio
+async def test_model_continues_mid_step_after_fake_messages_run_out(
+    characterization_mcp_server: HttpMcpServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = _make_config(
+        characterization_mcp_server,
+        tmp_path,
+        use_fake_model=True,
+        continue_after_fake_model=True,
+    )
+    calls = _script_model(monkeypatch, ["Step A done.", "Step B done."])
+    messages = [
+        Message(
+            role="assistant",
+            content="Echoing.",
+            tool_calls=[_tool_call("call_1", "echo", '{"text": "hi"}')],
+        ),
+    ]
+
+    events = await _run_to_completion(
+        config, CharacterizationTask(config), monkeypatch, messages
+    )
+
+    assert _events_of_type(events, ErrorEvent) == []
+    assert [e.status for e in _events_of_type(events, TaskCompletedEvent)] == ["passed"]
+    assert len(calls) == 2
+    history = calls[0]["messages"]
+    assert history[-2]["tool_calls"][0]["id"] == "call_1"
+    assert history[-1]["role"] == "tool"
+    assert history[-1]["tool_call_id"] == "call_1"
+
+
+@pytest.mark.asyncio
+async def test_model_plays_the_next_step_when_fake_messages_end_a_step(
+    characterization_mcp_server: HttpMcpServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = _make_config(
+        characterization_mcp_server,
+        tmp_path,
+        use_fake_model=True,
+        continue_after_fake_model=True,
+    )
+    calls = _script_model(monkeypatch, ["Step B done."])
+    messages = [
+        Message(
+            role="assistant",
+            content="Echoing.",
+            tool_calls=[_tool_call("call_1", "echo", '{"text": "hi"}')],
+        ),
+        Message(role="assistant", content="Step A done."),
+    ]
+
+    events = await _run_to_completion(
+        config, CharacterizationTask(config), monkeypatch, messages
+    )
+
+    assert _events_of_type(events, ErrorEvent) == []
+    assert [e.status for e in _events_of_type(events, TaskCompletedEvent)] == ["passed"]
+    assert len(calls) == 1
+    assert "Step B" in str(calls[0]["messages"][-1]["content"])
+
+
+@pytest.mark.asyncio
+async def test_replayed_turns_count_toward_the_turn_limit(
+    characterization_mcp_server: HttpMcpServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    config = _make_config(
+        characterization_mcp_server,
+        tmp_path,
+        use_fake_model=True,
+        continue_after_fake_model=True,
+        turn_limit=2,
+    )
+    calls = _script_model(monkeypatch, ["Step A done.", "Step B done."])
+    messages = [
+        Message(
+            role="assistant",
+            content="Echoing.",
+            tool_calls=[_tool_call("call_1", "echo", '{"text": "hi"}')],
+        ),
+    ]
+
+    events = await _run_to_completion(
+        config, CharacterizationTask(config), monkeypatch, messages
+    )
+
+    errors = _events_of_type(events, ErrorEvent)
+    assert [e.exception_type for e in errors] == ["TurnLimitReachedError"]
+    assert len(calls) == 1

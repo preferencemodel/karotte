@@ -11,7 +11,7 @@ import time
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any, final, override
 
 import pytest
@@ -28,6 +28,7 @@ from karotte.judges.regex_judge import RegexJudge
 from karotte.mcp_servers.http_mcp_server import HttpMcpServer, run_server
 from karotte.plugin_path import PLUGIN_PATH_ENV
 from karotte.providers import SERVICE_TIER_ENV
+from karotte.schemas.chat import Message
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.schemas.http_mcp_server_config import HttpMcpServerConfig
 from karotte.schemas.transcript import Transcript
@@ -207,6 +208,20 @@ def sample_config():
 @pytest.fixture
 def test_task(sample_config: EvaluationRunConfig) -> TestTask:
     return TestTask(sample_config)
+
+
+def install_fake_messages(
+    monkeypatch: pytest.MonkeyPatch, messages: list[Message]
+) -> None:
+    """Provide `environment.fake_model.get_messages` the way a real env does."""
+    module = ModuleType("environment.fake_model")
+    module.get_messages = lambda _config: messages  # pyright: ignore[reportAttributeAccessIssue, reportUnknownLambdaType]
+    monkeypatch.setitem(sys.modules, "environment.fake_model", module)
+
+
+@pytest.fixture
+def no_fake_messages(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_fake_messages(monkeypatch, [])
 
 
 @pytest.fixture(autouse=True)
