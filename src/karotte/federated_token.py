@@ -155,9 +155,7 @@ def _refresh(lease: _Lease) -> None:
         logger.warning("Cannot read the backend token: {}", e)
         bearer = None
     if bearer is None:
-        logger.info(
-            "No backend token; keeping the {} token for now", lease.purpose
-        )
+        logger.info("No backend token; keeping the {} token for now", lease.purpose)
         lease.refresh_at = now + NOTHING_TO_RENEW_RETRY_SECONDS
         return
     try:
@@ -191,9 +189,7 @@ def _refresh(lease: _Lease) -> None:
         return
     lease.value = token
     lease.refresh_at = max(now + RETRY_SECONDS, expires_at - REFRESH_MARGIN_SECONDS)
-    logger.info(
-        "New {} token, valid for {}s", lease.purpose, int(expires_at - now)
-    )
+    logger.info("New {} token, valid for {}s", lease.purpose, int(expires_at - now))
 
 
 def _get(lease: _Lease, bearer: str) -> httpx.Response:
