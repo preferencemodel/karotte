@@ -77,6 +77,10 @@ class TranscriptContext(RubricContext):
     tool: str | None = None
     last: int | None = None
 
+    def __post_init__(self) -> None:
+        if self.last is not None and self.last < 0:
+            raise ValueError(f"last must not be negative, got {self.last}")
+
     def render(self, transcript: Transcript) -> str:
         if self.tool is not None:
             return self._render_tool_calls(transcript)
@@ -85,7 +89,8 @@ class TranscriptContext(RubricContext):
     def _render_messages(self, transcript: Transcript) -> str:
         messages = transcript.messages
         if self.last is not None:
-            messages = messages[-self.last :]
+            # Not `[-self.last :]`: -0 is 0, so last=0 would keep everything.
+            messages = messages[max(len(messages) - self.last, 0) :]
         if not messages:
             return ""
         parts: list[str] = []
@@ -110,7 +115,7 @@ class TranscriptContext(RubricContext):
                     pairs.append((started.pop(event.tool_call_id), event))
 
         if self.last is not None:
-            pairs = pairs[-self.last :]
+            pairs = pairs[max(len(pairs) - self.last, 0) :]
 
         if not pairs:
             return ""
