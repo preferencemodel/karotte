@@ -1,6 +1,7 @@
 import codecs
 import io
 import json
+import math
 import os
 import select
 import signal
@@ -131,22 +132,39 @@ class ExecutableJudge(Judge):
                 return Scoring(score, metadata, continue_task)
 
             try:
-                with open(self.subprocess_run_args[-1]) as f:
-                    results = json.load(f)
-                    continue_task = results["score"] >= self.continue_threshold
-                    metadata = {k: str(v) for k, v in results["metadata"].items()}
-                    metadata["stdout"] = stdout
-                    metadata["stderr"] = stderr
-                    return Scoring(
-                        results["score"],
-                        metadata,
-                        continue_task,
-                    )
-            except (json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError) as e:
+                score, metadata = _read_results(self.subprocess_run_args[-1])
+            except (OSError, KeyError, ValueError, OverflowError) as e:
+                # ValueError covers invalid JSON and UnicodeDecodeError too;
+                # OverflowError is an integer score too large for a float.
                 score = 0
                 metadata = {"json_read_error": str(e)}
                 continue_task = False
                 return Scoring(score, metadata, continue_task)
+            continue_task = score >= self.continue_threshold
+            metadata["stdout"] = stdout
+            metadata["stderr"] = stderr
+            return Scoring(score, metadata, continue_task)
+
+
+def _read_results(path: str) -> tuple[float, dict[str, str]]:
+    """The score and stringified metadata the scoring script wrote to ``path``.
+
+    Raises ValueError unless the file holds ``{"score": <finite number>,
+    "metadata": {...}}``: ``json.load`` accepts ``NaN`` and ``Infinity``, and a
+    score like that would pass through as the step's score.
+    """
+    with open(path) as f:
+        results = json.load(f)
+    if not isinstance(results, dict):
+        raise ValueError(f"expected a JSON object, got {type(results).__name__}")
+    score, metadata = results["score"], results["metadata"]
+    if not isinstance(score, int | float) or not math.isfinite(score):
+        raise ValueError(f"score must be a finite number, got {score!r}")
+    if not isinstance(metadata, dict):
+        raise ValueError(
+            f"metadata must be a JSON object, got {type(metadata).__name__}"
+        )
+    return score, {k: str(v) for k, v in metadata.items()}
 
 
 class _Pipe:
