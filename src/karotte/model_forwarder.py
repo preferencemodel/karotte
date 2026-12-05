@@ -10,6 +10,7 @@ way too when the run has a key.
 """
 
 import asyncio
+import gzip
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import zlib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
+from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
@@ -53,6 +55,10 @@ _DROPPED_RESPONSE_HEADERS: Final = _HOP_BY_HOP | {"content-length"}
 
 _LOGGED_ERROR_BYTES: Final = 2000
 """How much of an error response's body the forwarder logs."""
+
+
+class _Refused(Exception):
+    """A request the forwarder does not pass on; the message says why."""
 
 
 class ModelForwarder:
@@ -110,6 +116,21 @@ class ModelForwarder:
         """Where ``request`` goes upstream, or None to refuse it."""
         return self.upstream + request.rel_url.path_qs
 
+    def _request_headers(self, request: web.Request) -> dict[str, str]:
+        """The agent's headers that go upstream: all but its credentials and
+        the ones that belong to this hop."""
+        return {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() not in _DROPPED_REQUEST_HEADERS
+        }
+
+    def _request_body(self, request: web.Request, body: bytes | None) -> bytes | None:
+        """The body that goes upstream: the agent's, byte for byte. Raises
+        ``_Refused`` for one that must not go."""
+        del request
+        return body
+
     async def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {await acurrent(self._api_key)}"}
 
@@ -127,14 +148,22 @@ class ModelForwarder:
                 "Model forwarder refused {} {}", request.method, request.rel_url.path
             )
             return web.Response(status=403, text="karotte model forwarder: refused")
-        headers = {
-            k: v
-            for k, v in request.headers.items()
-            if k.lower() not in _DROPPED_REQUEST_HEADERS
-        }
+        headers = self._request_headers(request)
         # Read whole, so that a request refused for a stale token can be sent
         # again.
         body = await request.read() if request.body_exists else None
+        try:
+            body = self._request_body(request, body)
+        except _Refused as refused:
+            logger.warning(
+                "Model forwarder refused {} {}: {}",
+                request.method,
+                request.rel_url.path,
+                refused,
+            )
+            return web.Response(
+                status=403, text=f"karotte model forwarder: refused {refused}"
+            )
         renewed = False
         while True:
             headers.update(await self._auth_headers())
@@ -242,8 +271,46 @@ class MuseForwarder(ModelForwarder):
 
 
 _GEMINI_API_GENERATE: Final = re.compile(
-    r"/v1beta/models/([\w.-]+):(generateContent|streamGenerateContent)"
+    r"/v1beta/models/(\w[\w.-]*):(generateContent|streamGenerateContent)"
 )
+
+# What of the agent's request reaches Vertex AI. Anything else of it could
+# change how the body is read: another content type, a method override, a
+# query option the API front end honors.
+_VERTEX_PASSED_HEADERS: Final = frozenset(
+    {"accept", "accept-encoding", "user-agent", "x-goog-api-client"}
+)
+_VERTEX_PASSED_QUERY: Final[Mapping[str, frozenset[str]]] = {
+    "alt": frozenset({"sse", "json"})
+}
+
+# Fields that name something in the project, which Vertex AI would read with
+# the forwarder's credentials and hand to the agent: a file by URI (a storage
+# bucket's), cached content, a retrieval store. Compared without case or
+# underscores, as a lenient parser might read them.
+_VERTEX_PROJECT_KEYS: Final = frozenset({"cachedcontent", "retrieval", "fileuri"})
+
+
+def _names_a_project_resource(value: object) -> bool:
+    if isinstance(value, list):
+        return any(_names_a_project_resource(item) for item in value)
+    if not isinstance(value, dict):
+        return False
+    return any(
+        str(key).replace("_", "").lower() in _VERTEX_PROJECT_KEYS
+        or _names_a_project_resource(item)
+        for key, item in value.items()
+    )
+
+
+def _each_key_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object, refusing a key given twice: it would be checked as its
+    last value and might be read upstream as its first."""
+    parsed = dict(pairs)
+    if len(parsed) != len(pairs):
+        msg = "a key is given twice"
+        raise ValueError(msg)
+    return parsed
 
 
 class VertexForwarder(ModelForwarder):
@@ -252,6 +319,12 @@ class VertexForwarder(ModelForwarder):
 
     ``substitutes`` maps a model the agent asks for to the model to call in its
     place, for an agent that calls a fixed model the project may not have.
+
+    Those credentials reach more than the model, and Vertex AI reads what a
+    request names with them. So the request it gets is the forwarder's own: a
+    JSON object that names nothing in the project, parsed and written out
+    again as ``application/json``, with a few named headers and ``alt`` of the
+    agent's and nothing else.
     """
 
     def __init__(
@@ -282,10 +355,48 @@ class VertexForwarder(ModelForwarder):
             return None
         model, method = match.groups()
         model = self.substitutes.get(model, model)
-        query = request.rel_url.raw_query_string
+        query = urlencode(
+            [
+                (key, value)
+                for key, value in request.rel_url.query.items()
+                if value in _VERTEX_PASSED_QUERY.get(key, ())
+            ]
+        )
         location = f"/v1/projects/{self.project}/locations/{self.location}"
         target = f"{self.upstream}{location}/publishers/google/models/{model}:{method}"
         return f"{target}?{query}" if query else target
+
+    def _request_headers(self, request: web.Request) -> dict[str, str]:
+        headers = {
+            k: v
+            for k, v in request.headers.items()
+            if k.lower() in _VERTEX_PASSED_HEADERS
+        }
+        headers["Content-Type"] = "application/json"
+        return headers
+
+    def _request_body(self, request: web.Request, body: bytes | None) -> bytes | None:
+        """What was checked, written out again; never the agent's own bytes."""
+        encoding = request.headers.get("Content-Encoding", "identity").lower()
+        try:
+            if encoding == "gzip":
+                body = gzip.decompress(body or b"")
+            elif encoding == "deflate":
+                body = zlib.decompress(body or b"")
+            elif encoding != "identity":
+                raise _Refused(f"a body encoded as {encoding}")
+            parsed: object = json.loads(body or b"{}", object_pairs_hook=_each_key_once)
+        except (OSError, EOFError, ValueError, zlib.error) as e:
+            msg = "a body that is not JSON with each key once"
+            raise _Refused(msg) from e
+        if not isinstance(parsed, dict):
+            # Fields by position have no keys to check.
+            msg = "a body that is not a JSON object"
+            raise _Refused(msg)
+        if _names_a_project_resource(parsed):
+            msg = "a request that names a file by URI, cached content or a retrieval store"
+            raise _Refused(msg)
+        return json.dumps(parsed).encode()
 
     async def _auth_headers(self) -> dict[str, str]:
         async with self._refreshing:
