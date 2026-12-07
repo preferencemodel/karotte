@@ -2,12 +2,13 @@
 guest's overlay, the io drive that carries inputs in and /out back, and one
 read-only drive per mounted directory or file.
 
-``mkfs.ext4 -d <dir>`` and ``debugfs`` need no root. Reading /out back with
-``debugfs rdump`` after the VM exits copies only regular files and
-directories, with the host user's ownership and default modes.
+``mkfs.ext4 -d <dir>`` and ``debugfs`` need no root. Reading /out back after
+the VM exits copies only regular files and directories, with the host user's
+ownership and default modes.
 """
 
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -172,13 +173,95 @@ def read_exit_code(io_drive: Path) -> int | None:
 def copy_out(io_drive: Path, dest: Path, scratch_dir: Path) -> None:
     """Copy the guest's /out into ``dest``."""
     with tempfile.TemporaryDirectory(dir=scratch_dir, prefix=".out-") as tmp:
-        # rdump warns it can't chown as non-root, and copies anyway.
-        subprocess.run(
-            [e2fs_tool("debugfs"), "-R", f"rdump /out {tmp}", str(io_drive)],
+        tree = Path(tmp) / "out"
+        _dump_out(io_drive, tree, Path(tmp) / "files")
+        copy_plain(tree, dest)
+
+
+_ROOT_INO = 2
+_LS_LINE = re.compile(rb"/(\d+)/(\d+)/\d+/\d+/(.*)/\d*/")
+
+
+def _dump_out(io_drive: Path, tree: Path, files_dir: Path) -> None:
+    """Rebuild the drive's /out under ``tree`` from names checked here, since
+    ``debugfs rdump`` writes wherever the guest's directory entries point."""
+    root = _list_dirs(io_drive, [_ROOT_INO])[0]
+    out = next(
+        (ino for ino, mode, name in root if name == b"out" and stat.S_ISDIR(mode)),
+        None,
+    )
+    if out is None:
+        return
+    tree.mkdir()
+    seen = {out}
+    level = [(out, tree)]
+    files: list[tuple[int, Path]] = []
+    while level:
+        next_level: list[tuple[int, Path]] = []
+        for (_, parent), entries in zip(
+            level, _list_dirs(io_drive, [ino for ino, _ in level]), strict=True
+        ):
+            names: set[bytes] = set()
+            for ino, mode, name in entries:
+                if name in names or name in (b"", b".", b"..") or b"/" in name:
+                    continue
+                names.add(name)
+                path = parent / os.fsdecode(name)
+                if stat.S_ISDIR(mode) and ino not in seen:
+                    seen.add(ino)
+                    path.mkdir()
+                    next_level.append((ino, path))
+                elif stat.S_ISREG(mode):
+                    files.append((ino, path))
+        level = next_level
+    files_dir.mkdir()
+    _ = _debugfs_script(
+        io_drive,
+        [f"dump <{ino}> {index}" for index, (ino, _) in enumerate(files)],
+        cwd=files_dir,
+    )
+    for index, (_, path) in enumerate(files):
+        try:
+            os.rename(files_dir / str(index), path)
+        except FileNotFoundError:
+            pass
+
+
+def _list_dirs(io_drive: Path, dirs: list[int]) -> list[list[tuple[int, int, bytes]]]:
+    """(inode, mode, name) of each entry of each directory inode in ``dirs``.
+    A name holding a newline can forge lines, but only of entries the guest
+    could have made anyway."""
+    listings: list[list[tuple[int, int, bytes]]] = [[] for _ in dirs]
+    current = -1
+    for line in _debugfs_script(io_drive, [f"ls -p <{ino}>" for ino in dirs]).split(
+        b"\n"
+    ):
+        if (
+            current + 1 < len(dirs)
+            and line == f"debugfs: ls -p <{dirs[current + 1]}>".encode()
+        ):
+            current += 1
+        elif current >= 0 and (match := _LS_LINE.fullmatch(line)):
+            ino, mode, name = match.groups()
+            if int(ino) != 0:
+                listings[current].append((int(ino), int(mode, 8), name))
+    return listings
+
+
+def _debugfs_script(
+    io_drive: Path, commands: list[str], cwd: Path | None = None
+) -> bytes:
+    if not commands:
+        return b""
+    with tempfile.NamedTemporaryFile("w", suffix=".debugfs") as script:
+        _ = script.write("\n".join(commands) + "\n")
+        script.flush()
+        return subprocess.run(
+            [e2fs_tool("debugfs"), "-f", script.name, str(io_drive)],
             capture_output=True,
             check=False,
-        )
-        copy_plain(Path(tmp) / "out", dest)
+            cwd=cwd,
+        ).stdout
 
 
 def copy_plain(src: Path, dest: Path) -> None:
