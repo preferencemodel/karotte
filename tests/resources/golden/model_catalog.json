@@ -609,6 +609,28 @@
       "extra_allowed_openai_params": []
     },
     {
+      "model": "fireworks_ai/accounts/fireworks/models/qwen4-max",
+      "model_display_name": "Qwen4 Max",
+      "provider": "fireworks_ai",
+      "provider_display_name": "Fireworks AI",
+      "litellm_model": "fireworks_ai/accounts/fireworks/models/qwen4-max",
+      "max_output_tokens": 64000,
+      "min_reasoning_effort": "low",
+      "max_reasoning_effort": "xhigh",
+      "reasoning_effort_levels": [
+        "low",
+        "high",
+        "xhigh"
+      ],
+      "reasoning_request": {},
+      "supports_sampling_params": true,
+      "tool_call_repairs": [],
+      "requires_api_key": true,
+      "extra_allowed_openai_params": [
+        "reasoning_effort"
+      ]
+    },
+    {
       "model": "fireworks_ai/accounts/fireworks/models/qwen3p8-max",
       "model_display_name": "Qwen3.8 Max",
       "provider": "fireworks_ai",
