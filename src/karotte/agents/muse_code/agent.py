@@ -46,6 +46,7 @@ class MuseCodeAgent(CliAgent):
     version: ClassVar[str] = "1.4.20-R8619.1"
     provider_url: ClassVar[str] = "https://api.meta.ai"
     providers: ClassVar[tuple[str, ...]] = ("meta",)
+    model_paths: ClassVar[tuple[str, ...] | None] = ("/v1/responses",)
     proxy_via_forwarder: ClassVar[bool] = True
     binary: ClassVar[str] = _MUSE_BIN
     home_dir: ClassVar[str] = ".muse_home"
@@ -81,6 +82,7 @@ class MuseCodeAgent(CliAgent):
             self._config.model_api_key or PROXY_PLACEHOLDER_KEY,
             self._model,
             spec_for(self._config.model).max_output_tokens,
+            self.model_paths,
         )
 
     def _config_files(self) -> dict[str, str]:

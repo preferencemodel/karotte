@@ -16,7 +16,7 @@ import os
 import re
 import socket
 import zlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import urlencode
@@ -68,11 +68,19 @@ class ModelForwarder:
     ``https://api.mistral.ai``, like a ``--proxy`` URL; a request for
     ``<url>/v1/chat/completions`` goes to ``<upstream>/v1/chat/completions``.
     Responses stream back as they arrive, so server-sent events pass through.
+
+    ``paths`` are the only paths passed on, and only as POST: the calls the
+    agent makes to the model. The key reaches the rest of the provider's API
+    too (files, batches, stored objects of other runs), which no agent needs.
+    None passes everything.
     """
 
-    def __init__(self, upstream: str, api_key: str) -> None:
+    def __init__(
+        self, upstream: str, api_key: str, paths: Iterable[str] | None = None
+    ) -> None:
         self.upstream: str = upstream.rstrip("/")
         self._api_key: str = api_key
+        self._paths: frozenset[str] | None = None if paths is None else frozenset(paths)
         self._session: aiohttp.ClientSession | None = None
         self._runner: web.AppRunner | None = None
         self.url: str = ""
@@ -114,6 +122,10 @@ class ModelForwarder:
 
     def _target(self, request: web.Request) -> str | None:
         """Where ``request`` goes upstream, or None to refuse it."""
+        if self._paths is not None and (
+            request.method != "POST" or request.rel_url.path not in self._paths
+        ):
+            return None
         return self.upstream + request.rel_url.path_qs
 
     def _request_headers(self, request: web.Request) -> dict[str, str]:
@@ -238,21 +250,19 @@ def _error_text(body: bytes, encoding: str | None) -> str:
     return body[:_LOGGED_ERROR_BYTES].decode(errors="replace")
 
 
-class GeminiForwarder(ModelForwarder):
-    """Sends the key the way the Gemini API expects it."""
-
-    async def _auth_headers(self) -> dict[str, str]:
-        return {"x-goog-api-key": self._api_key}
-
-
 class MuseForwarder(ModelForwarder):
     """Answers Muse Code's model list itself, which only Meta's API serves, so
     Muse Code can run through a proxy too."""
 
     def __init__(
-        self, upstream: str, api_key: str, model: str, max_output_tokens: int
+        self,
+        upstream: str,
+        api_key: str,
+        model: str,
+        max_output_tokens: int,
+        paths: Iterable[str] | None = None,
     ) -> None:
-        super().__init__(upstream, api_key)
+        super().__init__(upstream, api_key, paths)
         self._models: dict[str, object] = {
             "object": "list",
             "data": [
@@ -274,21 +284,21 @@ _GEMINI_API_GENERATE: Final = re.compile(
     r"/v1beta/models/(\w[\w.-]*):(generateContent|streamGenerateContent)"
 )
 
-# What of the agent's request reaches Vertex AI. Anything else of it could
+# What of the agent's request reaches Google. Anything else of it could
 # change how the body is read: another content type, a method override, a
 # query option the API front end honors.
-_VERTEX_PASSED_HEADERS: Final = frozenset(
+_GEMINI_PASSED_HEADERS: Final = frozenset(
     {"accept", "accept-encoding", "user-agent", "x-goog-api-client"}
 )
-_VERTEX_PASSED_QUERY: Final[Mapping[str, frozenset[str]]] = {
+_GEMINI_PASSED_QUERY: Final[Mapping[str, frozenset[str]]] = {
     "alt": frozenset({"sse", "json"})
 }
 
-# Fields that name something in the project, which Vertex AI would read with
-# the forwarder's credentials and hand to the agent: a file by URI (a storage
-# bucket's), cached content, a retrieval store. Compared without case or
+# Fields that name something in the project, which Google would read with the
+# forwarder's credentials and hand to the agent: a file by URI (a storage
+# bucket's, an uploaded file's), cached content, a retrieval store. Compared without case or
 # underscores, as a lenient parser might read them.
-_VERTEX_PROJECT_KEYS: Final = frozenset({"cachedcontent", "retrieval", "fileuri"})
+_GEMINI_PROJECT_KEYS: Final = frozenset({"cachedcontent", "retrieval", "fileuri"})
 
 
 def _names_a_project_resource(value: object) -> bool:
@@ -297,7 +307,7 @@ def _names_a_project_resource(value: object) -> bool:
     if not isinstance(value, dict):
         return False
     return any(
-        str(key).replace("_", "").lower() in _VERTEX_PROJECT_KEYS
+        str(key).replace("_", "").lower() in _GEMINI_PROJECT_KEYS
         or _names_a_project_resource(item)
         for key, item in value.items()
     )
@@ -313,64 +323,37 @@ def _each_key_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return parsed
 
 
-class VertexForwarder(ModelForwarder):
-    """Turns Gemini API calls into Vertex AI calls, authorized with the
-    harness's own Google credentials.
+class _GeminiApiForwarder(ModelForwarder):
+    """Passes on only Gemini API calls that generate content, as a request of
+    the forwarder's own making.
 
-    ``substitutes`` maps a model the agent asks for to the model to call in its
-    place, for an agent that calls a fixed model the project may not have.
-
-    Those credentials reach more than the model, and Vertex AI reads what a
-    request names with them. So the request it gets is the forwarder's own: a
-    JSON object that names nothing in the project, parsed and written out
-    again as ``application/json``, with a few named headers and ``alt`` of the
-    agent's and nothing else.
+    The credentials reach more than the model, and Google reads what a request
+    names with them. So the request it gets is a JSON object that names nothing
+    in the project, parsed and written out again as ``application/json``, with
+    a few named headers and ``alt`` of the agent's and nothing else.
     """
 
-    def __init__(
-        self,
-        project: str,
-        location: str,
-        credentials: "Credentials",
-        *,
-        upstream: str | None = None,
-        substitutes: Mapping[str, str] | None = None,
-    ) -> None:
-        host = (
-            "https://aiplatform.googleapis.com"
-            if location == "global"
-            else f"https://{location}-aiplatform.googleapis.com"
-        )
-        super().__init__(upstream or host, "")
-        self.project: str = project
-        self.location: str = location
-        self._credentials: Credentials = credentials
-        self.substitutes: dict[str, str] = dict(substitutes or {})
-        self._refreshing: asyncio.Lock = asyncio.Lock()
-
-    def _target(self, request: web.Request) -> str | None:
-        """Only content generation: the credentials reach all of Vertex AI."""
+    def _generate(self, request: web.Request) -> tuple[str, str, str] | None:
+        """The model, method and query of a call that generates content, or
+        None for any other request."""
         match = _GEMINI_API_GENERATE.fullmatch(request.rel_url.path)
         if request.method != "POST" or match is None:
             return None
         model, method = match.groups()
-        model = self.substitutes.get(model, model)
         query = urlencode(
             [
                 (key, value)
                 for key, value in request.rel_url.query.items()
-                if value in _VERTEX_PASSED_QUERY.get(key, ())
+                if value in _GEMINI_PASSED_QUERY.get(key, ())
             ]
         )
-        location = f"/v1/projects/{self.project}/locations/{self.location}"
-        target = f"{self.upstream}{location}/publishers/google/models/{model}:{method}"
-        return f"{target}?{query}" if query else target
+        return model, method, f"?{query}" if query else ""
 
     def _request_headers(self, request: web.Request) -> dict[str, str]:
         headers = {
             k: v
             for k, v in request.headers.items()
-            if k.lower() in _VERTEX_PASSED_HEADERS
+            if k.lower() in _GEMINI_PASSED_HEADERS
         }
         headers["Content-Type"] = "application/json"
         return headers
@@ -397,6 +380,61 @@ class VertexForwarder(ModelForwarder):
             msg = "a request that names a file by URI, cached content or a retrieval store"
             raise _Refused(msg)
         return json.dumps(parsed).encode()
+
+
+class GeminiForwarder(_GeminiApiForwarder):
+    """Sends the key the way the Gemini API expects it."""
+
+    def _target(self, request: web.Request) -> str | None:
+        generate = self._generate(request)
+        if generate is None:
+            return None
+        model, method, query = generate
+        return f"{self.upstream}/v1beta/models/{model}:{method}{query}"
+
+    async def _auth_headers(self) -> dict[str, str]:
+        return {"x-goog-api-key": self._api_key}
+
+
+class VertexForwarder(_GeminiApiForwarder):
+    """Turns Gemini API calls into Vertex AI calls, authorized with the
+    harness's own Google credentials.
+
+    ``substitutes`` maps a model the agent asks for to the model to call in its
+    place, for an agent that calls a fixed model the project may not have.
+    """
+
+    def __init__(
+        self,
+        project: str,
+        location: str,
+        credentials: "Credentials",
+        *,
+        upstream: str | None = None,
+        substitutes: Mapping[str, str] | None = None,
+    ) -> None:
+        host = (
+            "https://aiplatform.googleapis.com"
+            if location == "global"
+            else f"https://{location}-aiplatform.googleapis.com"
+        )
+        super().__init__(upstream or host, "")
+        self.project: str = project
+        self.location: str = location
+        self._credentials: Credentials = credentials
+        self.substitutes: dict[str, str] = dict(substitutes or {})
+        self._refreshing: asyncio.Lock = asyncio.Lock()
+
+    def _target(self, request: web.Request) -> str | None:
+        """Only content generation: the credentials reach all of Vertex AI."""
+        generate = self._generate(request)
+        if generate is None:
+            return None
+        model, method, query = generate
+        model = self.substitutes.get(model, model)
+        location = f"/v1/projects/{self.project}/locations/{self.location}"
+        target = f"{self.upstream}{location}/publishers/google/models/{model}:{method}"
+        return target + query
 
     async def _auth_headers(self) -> dict[str, str]:
         async with self._refreshing:

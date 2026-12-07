@@ -431,6 +431,44 @@ async def _post(url: str) -> dict[str, object]:
             return await response.json()
 
 
+class TestPaths:
+    """A forwarder told which paths its agent calls the model at."""
+
+    @staticmethod
+    async def _status(upstream: str, method: str, path: str) -> int:
+        forwarder = ModelForwarder(upstream, _KEY, ["/v1/echo"])
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.request(method, f"{url}{path}") as response:
+                    return response.status
+        finally:
+            await forwarder.stop()
+
+    @pytest.mark.asyncio
+    async def test_passes_on_a_post_to_a_path_it_was_given(self, upstream: str):
+        assert await self._status(upstream, "POST", "/v1/echo?beta=true") == 201
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # The rest of the provider's API, which the key reaches too.
+            ("GET", "/v1/files"),
+            ("POST", "/v1/batches"),
+            ("DELETE", "/v1/files/file-1"),
+            # A model path, but not a call to the model.
+            ("GET", "/v1/echo"),
+            ("POST", "/v1/echo/123/cancel"),
+            ("POST", "/v1/echo/"),
+        ],
+    )
+    async def test_refuses_any_other_request(
+        self, upstream: str, method: str, path: str
+    ):
+        assert await self._status(upstream, method, path) == 403
+
+
 class TestGeminiForwarder:
     @pytest.mark.asyncio
     async def test_sends_the_real_key_as_a_gemini_api_key(self, upstream: str):
@@ -447,6 +485,38 @@ class TestGeminiForwarder:
         assert seen["path_qs"] == (
             "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("path", "body"),
+        [
+            # Files and cached content other runs on the key left behind.
+            ("/v1beta/files", b"{}"),
+            ("/v1beta/cachedContents", b"{}"),
+            (
+                "/v1beta/models/gemini-3.8-flash:generateContent",
+                b'{"contents": [{"parts": [{"fileData": {"fileUri": "files/1"}}]}]}',
+            ),
+            (
+                "/v1beta/models/gemini-3.8-flash:generateContent",
+                b'{"cachedContent": "cachedContents/1"}',
+            ),
+        ],
+        ids=["files", "cached-contents", "names-a-file", "names-cached-content"],
+    )
+    async def test_refuses_what_reaches_past_the_model(
+        self, upstream: str, path: str, body: bytes
+    ):
+        """The same checks as the Vertex AI forwarder's, which the tests of
+        that one cover in full."""
+        forwarder = GeminiForwarder(upstream, _KEY)
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(f"{url}{path}", data=body) as response:
+                    assert response.status == 403
+        finally:
+            await forwarder.stop()
 
 
 class TestMuseForwarder:
@@ -482,6 +552,25 @@ class TestMuseForwarder:
             await forwarder.stop()
         assert seen["authorization"] == f"Bearer {_KEY}"
         assert seen["path_qs"] == "/v1/echo"
+
+    @pytest.mark.asyncio
+    async def test_given_its_agents_paths_it_still_lists_the_model_and_refuses_the_rest(
+        self, upstream: str
+    ):
+        forwarder = MuseForwarder(
+            upstream, _KEY, "muse-spark-1.3", 128000, ["/v1/echo"]
+        )
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{url}/muse-code/models") as listed:
+                    assert listed.status == 200
+                async with session.post(f"{url}/v1/echo", data=b"{}") as passed:
+                    assert passed.status == 201
+                async with session.get(f"{url}/v1/files") as refused:
+                    assert refused.status == 403
+        finally:
+            await forwarder.stop()
 
 
 class TestVertexForwarder:

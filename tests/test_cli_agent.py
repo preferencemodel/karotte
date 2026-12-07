@@ -18,11 +18,14 @@ from types import SimpleNamespace
 from typing import ClassVar, Literal, final
 from unittest.mock import MagicMock
 
+import aiohttp
 import pytest
 from loguru import logger
 
 from karotte.agents import cli_agent
 from karotte.agents.agent import CliAgentExitedError, StepTimeLimitReachedError
+from karotte.agents.agy.agent import AgyAgent
+from karotte.agents.claude_code.agent import ClaudeCodeAgent
 from karotte.agents.cli_agent import (
     AGENTS_BIN_DIR,
     CliAgent,
@@ -32,6 +35,10 @@ from karotte.agents.cli_agent import (
     register_cli_agent,
     toml_string,
 )
+from karotte.agents.codex.agent import CodexAgent
+from karotte.agents.grok_build.agent import GrokBuildAgent
+from karotte.agents.mistral_vibe.agent import MistralVibeAgent
+from karotte.agents.muse_code.agent import MuseCodeAgent
 from karotte.model_forwarder import GeminiForwarder
 from karotte.providers import PROXY_PLACEHOLDER_KEY
 from karotte.schemas.chat import Message
@@ -281,6 +288,28 @@ class TestForwarder:
         await agent.stop()
         assert made == []
         assert agent.model_url == "http://proxy:4000"
+
+    @pytest.mark.asyncio
+    async def test_the_forwarder_passes_on_only_the_paths_the_agent_names(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The key reaches the rest of the provider's API, which no agent
+        needs: a call there stops at the forwarder."""
+        agent = _agent(tmp_path, monkeypatch)
+        monkeypatch.setattr(_EchoAgent, "model_paths", ("/v1/chat/completions",))
+        await agent.start(MagicMock())
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{agent.model_url}/v1/files") as other:
+                    refused = other.status
+                async with session.post(
+                    f"{agent.model_url}/v1/chat/completions", data=b"{}"
+                ) as model_call:
+                    # Sent on, to a provider this test does not have.
+                    passed = model_call.status
+        finally:
+            await agent.stop()
+        assert (refused, passed) == (403, 502)
 
     @pytest.mark.asyncio
     async def test_a_proxy_via_the_forwarder_keeps_the_key_from_the_cli(
@@ -852,3 +881,23 @@ class TestInstallRelease:
             platform.machine(), platform.machine()
         )
         assert target.read_bytes() == payloads[machine]
+
+
+@pytest.mark.parametrize(
+    ("agent", "paths"),
+    [
+        (ClaudeCodeAgent, ("/v1/messages", "/v1/messages/count_tokens")),
+        (CodexAgent, ("/v1/responses", "/v1/responses/compact")),
+        (GrokBuildAgent, ("/v1/responses",)),
+        (MistralVibeAgent, ("/v1/chat/completions",)),
+        (MuseCodeAgent, ("/v1/responses",)),
+        # Its forwarders pass on only Gemini content generation themselves.
+        (AgyAgent, None),
+    ],
+)
+def test_each_agent_names_the_paths_its_cli_calls_the_model_at(
+    agent: type[CliAgent], paths: tuple[str, ...] | None
+):
+    """An agent with none here would have every path of its provider's API
+    passed on with the real key."""
+    assert agent.model_paths == paths

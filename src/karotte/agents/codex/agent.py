@@ -46,6 +46,10 @@ class CodexAgent(CliAgent):
     version: ClassVar[str] = "0.172.0"
     provider_url: ClassVar[str] = "https://api.openai.com"
     providers: ClassVar[tuple[str, ...]] = ("openai",)
+    model_paths: ClassVar[tuple[str, ...] | None] = (
+        "/v1/responses",
+        "/v1/responses/compact",
+    )
     binary: ClassVar[str] = _CODEX_BIN
     home_dir: ClassVar[str] = ".codex_home"
     home_env: ClassVar[str | None] = "CODEX_HOME"

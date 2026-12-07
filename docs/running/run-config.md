@@ -264,6 +264,8 @@ CLI agents differ from `builtin` in a few ways:
 - The student's firewall only lets them reach localhost and the model proxy.
   Without a proxy (no `--proxy` and no plugin default), Karotte listens on a local port and forwards the agent's model calls from there to the provider, adding the API key itself.
   The agent gets a placeholder key, so the real one never reaches the student.
+  It forwards only the model calls the agent's CLI makes, such as `POST /v1/messages` for `claude-code` and `POST /v1/responses` for `codex`.
+  A call to anything else in the provider's API gets a 403, because the key reaches that too.
 - `mistral-vibe` sends its calls to `<proxy>/v1` as an OpenAI-compatible endpoint, or through that forwarder to Mistral's API when there's no proxy.
   `grok-build` does the same with the proxy, or goes through the forwarder to xAI's API without one.
   `claude-code` sends Anthropic-style calls to `<proxy>/v1/messages`, or through the forwarder to Anthropic's API.

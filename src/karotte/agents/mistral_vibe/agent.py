@@ -42,6 +42,7 @@ class MistralVibeAgent(CliAgent):
     version: ClassVar[str] = "2.19.0"
     provider_url: ClassVar[str] = "https://api.mistral.ai"
     providers: ClassVar[tuple[str, ...]] = ("mistral",)
+    model_paths: ClassVar[tuple[str, ...] | None] = ("/v1/chat/completions",)
     binary: ClassVar[str] = _VIBE_BIN
     home_dir: ClassVar[str] = ".vibe"
     home_env: ClassVar[str | None] = "VIBE_HOME"

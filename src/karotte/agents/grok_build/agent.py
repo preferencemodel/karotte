@@ -48,6 +48,7 @@ class GrokBuildAgent(CliAgent):
     version: ClassVar[str] = "1.0.94"
     provider_url: ClassVar[str] = "https://api.x.ai"
     providers: ClassVar[tuple[str, ...]] = ("xai",)
+    model_paths: ClassVar[tuple[str, ...] | None] = ("/v1/responses",)
     binary: ClassVar[str] = _GROK_BIN
     home_dir: ClassVar[str] = ".grok_home"
     home_env: ClassVar[str | None] = "GROK_HOME"

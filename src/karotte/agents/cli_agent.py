@@ -79,6 +79,10 @@ class CliAgent(abc.ABC):
     providers: ClassVar[tuple[str, ...]]
     """The model catalog's names for the providers the CLI can call."""
 
+    model_paths: ClassVar[tuple[str, ...] | None] = None
+    """The API paths the CLI calls the model at; the only ones its forwarder
+    passes on. None, for an agent that names none, passes every path."""
+
     proxy_via_forwarder: ClassVar[bool] = False
     """By default, the CLI (e.g. Claude Code) calls a proxy directly with the real
     API key. If True, it calls the forwarder instead, which adds the key, so the
@@ -170,7 +174,7 @@ class CliAgent(abc.ABC):
         none; None leaves the CLI calling :attr:`model_url` itself."""
         if key := self._config.model_api_key:
             upstream = os.environ.get("KAROTTE_PROXY_URL") or self.provider_url
-            return ModelForwarder(upstream, key)
+            return ModelForwarder(upstream, key, self.model_paths)
         return None
 
     async def start(self, ctx: RunContext) -> None:

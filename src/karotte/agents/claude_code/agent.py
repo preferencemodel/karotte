@@ -69,6 +69,10 @@ class ClaudeCodeAgent(CliAgent):
     # provider here must serve it. `hosted_vllm` is litellm's prefix for a
     # self-hosted server (vLLM, SGLang, ...), reached through KAROTTE_PROXY_URL.
     providers: ClassVar[tuple[str, ...]] = ("anthropic", "hosted_vllm")
+    model_paths: ClassVar[tuple[str, ...] | None] = (
+        "/v1/messages",
+        "/v1/messages/count_tokens",
+    )
     proxy_via_forwarder: ClassVar[bool] = True
     binary: ClassVar[str] = _CLAUDE_BIN
     home_dir: ClassVar[str] = ".claude_home"
