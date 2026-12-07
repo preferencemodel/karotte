@@ -525,6 +525,51 @@ needs_e2fsprogs = pytest.mark.skipif(
 )
 
 
+def _crafted_io_drive(
+    tmp_path: Path,
+    content: Path,
+    *,
+    links: list[tuple[str, str]] | None = None,
+    rename: dict[bytes, bytes] | None = None,
+) -> Path:
+    """An io drive with directory entries edited the way root in the guest can.
+    Without metadata_csum, so renames can patch bytes in place."""
+    image = tmp_path / "crafted.ext4"
+    with image.open("wb") as f:
+        f.truncate(64 << 20)
+    _ = subprocess.run(
+        [
+            drives.e2fs_tool("mkfs.ext4"),
+            "-q",
+            "-F",
+            "-O",
+            "^has_journal,^metadata_csum",
+            "-d",
+            str(content),
+            str(image),
+        ],
+        check=True,
+    )
+    for source, name in links or []:
+        _ = subprocess.run(
+            [
+                drives.e2fs_tool("debugfs"),
+                "-w",
+                "-R",
+                f"link {source} {name}",
+                str(image),
+            ],
+            check=True,
+            capture_output=True,
+        )
+    data = image.read_bytes()
+    for old, new in (rename or {}).items():
+        assert data.count(old) == 1
+        data = data.replace(old, new)
+    image.write_bytes(data)
+    return image
+
+
 @needs_e2fsprogs
 class TestDrives:
     def test_scratch_drive_is_sparse(self, tmp_path: Path):
@@ -553,6 +598,89 @@ class TestDrives:
         assert (dest / "run_artifacts" / "a.txt").read_text() == "a"
         assert not (dest / "link").exists() and not (dest / "link").is_symlink()
         assert drives.read_exit_code(io_drive) == 3
+
+    def test_out_names_cannot_leave_the_destination(self, tmp_path: Path):
+        content = tmp_path / "io"
+        (content / "out").mkdir(parents=True)
+        (content / "out" / "transcript.json").write_text("{}")
+        (content / "out" / "aaaaaaescaped.txt").write_text("pwned")
+        io_drive = _crafted_io_drive(
+            tmp_path, content, rename={b"aaaaaaescaped.txt": b"../../escaped.txt"}
+        )
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        dest = tmp_path / "dest"
+
+        drives.copy_out(io_drive, dest, scratch)
+
+        assert (dest / "transcript.json").read_text() == "{}"
+        assert list(tmp_path.rglob("escaped.txt")) == []
+
+    def test_out_writes_nothing_through_a_guest_link(self, tmp_path: Path):
+        """A link and a file under one name: the file must not go through the link."""
+        victim = tmp_path / "host" / "victim.txt"
+        victim.parent.mkdir()
+        victim.write_text("keep")
+        content = tmp_path / "io"
+        (content / "out").mkdir(parents=True)
+        (content / "out" / "payload").write_text("pwned")
+        (content / "out" / "victim").symlink_to(victim)
+        io_drive = _crafted_io_drive(
+            tmp_path,
+            content,
+            links=[("/out/payload", "/out/victin")],
+            rename={b"victin": b"victim"},
+        )
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        dest = tmp_path / "dest"
+
+        drives.copy_out(io_drive, dest, scratch)
+
+        assert victim.read_text() == "keep"
+        assert (dest / "payload").read_text() == "pwned"
+
+    def test_out_copies_a_directory_loop_once(self, tmp_path: Path):
+        content = tmp_path / "io"
+        (content / "out" / "sub").mkdir(parents=True)
+        (content / "out" / "sub" / "a.txt").write_text("a")
+        io_drive = _crafted_io_drive(
+            tmp_path, content, links=[("/out", "/out/sub/loop")]
+        )
+        scratch = tmp_path / "scratch"
+        scratch.mkdir()
+        dest = tmp_path / "dest"
+
+        drives.copy_out(io_drive, dest, scratch)
+
+        assert (dest / "sub" / "a.txt").read_text() == "a"
+        assert not (dest / "sub" / "loop").exists()
+
+    def test_out_keeps_unusual_names_and_empty_files(self, tmp_path: Path):
+        content = tmp_path / "io"
+        (content / "out" / "a dir ü").mkdir(parents=True)
+        (content / "out" / "a dir ü" / "b c.txt").write_text("b")
+        (content / "out" / "empty").write_text("")
+        io_drive = tmp_path / "io.ext4"
+        drives.make_io_drive(io_drive, content, size=64 << 20)
+        dest = tmp_path / "dest"
+
+        drives.copy_out(io_drive, dest, tmp_path)
+
+        assert (dest / "a dir ü" / "b c.txt").read_text() == "b"
+        assert (dest / "empty").read_text() == ""
+
+    def test_out_named_twice_uses_the_first(self, tmp_path: Path):
+        content = tmp_path / "io"
+        (content / "out").mkdir(parents=True)
+        (content / "out" / "transcript.json").write_text("{}")
+        (content / "oux").mkdir()
+        io_drive = _crafted_io_drive(tmp_path, content, rename={b"oux": b"out"})
+        dest = tmp_path / "dest"
+
+        drives.copy_out(io_drive, dest, tmp_path)
+
+        assert (dest / "transcript.json").read_text() == "{}"
 
     def test_missing_exit_code(self, tmp_path: Path):
         content = tmp_path / "io"
