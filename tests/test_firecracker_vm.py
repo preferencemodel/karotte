@@ -14,7 +14,7 @@ from unittest.mock import patch
 import pytest
 
 from karotte.firecracker import drives, network, preflight, rootfs, vm
-from karotte.firecracker.drives import MountDrive, copy_plain
+from karotte.firecracker.drives import MountDrive
 from karotte.firecracker.rootfs import (
     GUEST_DIR,
     ImageConfig,
@@ -48,6 +48,7 @@ from karotte.hardware import HardwareLimits, VmSize
 from karotte.plugin_path import PLUGIN_MOUNT_ROOT, PLUGIN_PATH_ENV
 from karotte.runtime import get_engine
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
+from karotte.vm_host import copy_plain
 from tests.conftest import register_hardware_plugins
 
 GIB = 1 << 30

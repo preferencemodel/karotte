@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Sequence
 from importlib.metadata import entry_points
 from pathlib import Path
-from typing import Annotated, Any, Never, get_args
+from typing import Annotated, Any, get_args
 
 import anyio
 import typer
@@ -14,6 +14,7 @@ from loguru import logger
 from pydantic import ValidationError
 
 from karotte import Runtime, staged_mounts
+from karotte.abort import abort
 from karotte.build import build_container, require_builder, require_runtime
 from karotte.container import is_containerized
 from karotte.env_source import (
@@ -45,9 +46,8 @@ from karotte.run_helpers import (
     run_containerized,
     sanitize_paths_and_reexec,
     stop_containers,
-    validate_gvisor_runtime,
 )
-from karotte.runtime import IMAGE_ENV_VAR
+from karotte.runtime import IMAGE_ENV_VAR, Launch, RunStartError, runtime_backend
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 
 PROXY_ENTRY_POINT_GROUP = "karotte.default_proxy_url"
@@ -81,7 +81,7 @@ def _parse_agent_env(pairs: list[str]) -> dict[str, str]:
     for pair in pairs:
         name, sep, value = pair.partition("=")
         if not name or not sep:
-            _print_and_abort(f"--agent-env takes NAME=VALUE, got {pair!r}.")
+            abort(f"--agent-env takes NAME=VALUE, got {pair!r}.")
         env[name] = value
     return env
 
@@ -90,9 +90,7 @@ def _with_agent_env(data: dict[str, Any], agent_env: dict[str, str]) -> dict[str
     agent_config = data.get("agent_config") or {}
     env = agent_config.get("env") or {} if isinstance(agent_config, dict) else None
     if not isinstance(env, dict):
-        _print_and_abort(
-            "--agent-env needs the config's agent_config.env to be an object."
-        )
+        abort("--agent-env needs the config's agent_config.env to be an object.")
     return {**data, "agent_config": {**agent_config, "env": {**env, **agent_env}}}
 
 
@@ -110,7 +108,7 @@ def _config_with_flags(
             if field not in set_flags
         ]
         if missing:
-            _print_and_abort(f"Pass --config, or {' and '.join(missing)}.")
+            abort(f"Pass --config, or {' and '.join(missing)}.")
         base: Any = {
             "run_id": uuid.uuid4().hex[:8],
             "transcript_file": "out/transcript.json",
@@ -418,21 +416,19 @@ def run(
         return
 
     if pre_build or no_pre_build:
-        _print_and_abort("--pre-build and --no-pre-build only apply with a SOURCE.")
+        abort("--pre-build and --no-pre-build only apply with a SOURCE.")
 
     if n_parallel > 1 and not containerized:
-        _print_and_abort("Cannot run multiple runs without containerization.")
+        abort("Cannot run multiple runs without containerization.")
 
     if prepare_only and n_parallel > 1:
-        _print_and_abort("Cannot use --prepare-only with --n-parallel > 1.")
+        abort("Cannot use --prepare-only with --n-parallel > 1.")
 
     if dev and not containerized:
-        _print_and_abort("Cannot use the `--dev` option without containerization.")
+        abort("Cannot use the `--dev` option without containerization.")
 
     if plugin_path and not containerized:
-        _print_and_abort(
-            "Cannot use the `--plugin-path` option without containerization."
-        )
+        abort("Cannot use the `--plugin-path` option without containerization.")
 
     if model_api_key_file is not None:
         model_api_key = Path(model_api_key_file).read_text()
@@ -453,7 +449,7 @@ def run(
     proxy_url = None if no_proxy else proxy or default_proxy_url()
 
     if mount and not containerized:
-        _print_and_abort("Cannot use the `--mount` option without containerization.")
+        abort("Cannot use the `--mount` option without containerization.")
 
     if mount:
         mount = _expand_mount_file_references(mount)
@@ -462,12 +458,10 @@ def run(
     plugin_mounts = _plugin_mounts(plugin_path or [])
 
     if keep_containers and not containerized:
-        _print_and_abort(
-            "Cannot use the `--keep-containers` option without containerization."
-        )
+        abort("Cannot use the `--keep-containers` option without containerization.")
 
     if not containerized and not is_containerized():
-        _print_and_abort(
+        abort(
             "--no-containerized only runs inside a karotte container image; "
             + "drop the flag to run in a container."
         )
@@ -507,41 +501,23 @@ def run(
             if not dev:
                 require_builder(runtime)
 
-    if runtime == "docker:gvisor":
-        validate_gvisor_runtime()
-
     if on_host:
         _check_agent(run_config.resolved_agent, build_context, bool(plugin_path))
-
-    if containerized and not is_containerized():
         try:
             _ = container_run_args(load_task(run_config), runtime)
         except Exception as e:  # noqa: BLE001 - a plugin refuses the launch by raising
-            _print_and_abort(str(e))
-
-    if runtime == "apple-container" and containerized and not is_containerized():
-        from karotte.apple_container import validate_container_runtime
-
-        validate_container_runtime(load_task(run_config).required_hardware)
-    if runtime == "firecracker" and containerized and not is_containerized():
-        from karotte.firecracker.preflight import validate_firecracker_runtime
-
-        validate_firecracker_runtime(
-            load_task(run_config).required_hardware, [*(mount or []), *plugin_mounts]
+            abort(str(e))
+        runtime_backend(runtime).preflight(
+            Launch(
+                required_hardware=load_task(run_config).required_hardware,
+                mounts=mount or [],
+                plugin_mounts=plugin_mounts,
+                dev=dev,
+                keep_containers=keep_containers,
+                prepare_only=prepare_only,
+                proxy_url=proxy_url,
+            )
         )
-    if runtime == "modal" and containerized and not is_containerized():
-        from karotte.modal_runtime import modal_problems
-
-        problems = modal_problems(
-            required_hardware=load_task(run_config).required_hardware,
-            plugin_paths=bool(plugin_path),
-            dev=dev,
-            keep_containers=keep_containers,
-            prepare_only=prepare_only,
-            proxy_url=proxy_url,
-        )
-        if problems:
-            _print_and_abort("\n".join(problems))
 
     if plugin_mounts:
         mount = [*(mount or []), *plugin_mounts]
@@ -599,13 +575,11 @@ def run(
         return
 
     run_configs = build_configs(run_config, n_parallel)
-    if runtime == "apple-container":
-        from karotte.apple_container import assign_host_ports
-
-        run_configs = assign_host_ports(run_configs)
+    if (picked := runtime_backend(runtime).pick_ports(run_configs)) is not None:
+        run_configs = picked
     elif not prepare_only:
         if taken := ports_in_use([c.websocket_config.port for c in run_configs]):
-            _print_and_abort(
+            abort(
                 f"Port {', '.join(map(str, taken))} is in use, maybe by another `karotte run`. "
                 + "Pass --websocket-port to use other ports."
             )
@@ -649,7 +623,6 @@ def run(
     tui_app.build_secrets = build_secret or ()
     tui_app.cache_from = cache_from
     tui_app.cache_to = cache_to
-    tui_app.containerized = containerized
     tui_app.keep_containers = keep_containers
     tui_app.mounts = mount
     tui_app.proxy_url = proxy_url
@@ -672,13 +645,13 @@ def _check_agent(agent: str, build_context: str, plugins: bool) -> None:
     if agent not in cli_agent_types():
         if plugins:
             return
-        _print_and_abort(f"Unknown agent {agent!r}. See `karotte agents list`.")
+        abort(f"Unknown agent {agent!r}. See `karotte agents list`.")
     manifest = Path(build_context) / ".manifest.json"
     if (
         not manifest.is_file()
         or agent not in EnvManifest.model_validate_json(manifest.read_text()).agents
     ):
-        _print_and_abort(
+        abort(
             f"The image isn't built with the {agent} agent. "
             + f"Add it with `karotte agents add {agent}`."
         )
@@ -697,10 +670,10 @@ def _run_from_source(
 ) -> None:
     """Prepare the environment ``source`` names and replace this process with its own `karotte run`."""
     if pre_build and no_pre_build:
-        _print_and_abort("Pass --pre-build or --no-pre-build, not both.")
+        abort("Pass --pre-build or --no-pre-build, not both.")
     data = None if config is None else _read_config(config)
     if config is not None and not isinstance(data, dict):
-        _print_and_abort(f"Could not read the config {config}.")
+        abort(f"Could not read the config {config}.")
     try:
         path, name = environment_dir(source)
         if flags["task_id"] is None and not (data or {}).get("task_id"):
@@ -708,7 +681,7 @@ def _run_from_source(
         scripts = [] if no_pre_build or dev else pre_build_scripts(path, pre_build)
         run_pre_build(path, scripts)
     except SourceError as e:
-        _print_and_abort(str(e))
+        abort(str(e))
 
     run_config = json.loads(
         _config_with_flags(None if data is None else json.dumps(data), flags, agent_env)
@@ -849,14 +822,11 @@ def _run_without_ui(
     # on the worker threads — otherwise the process hangs and orphans the
     # containers. Stopping is also the right response to interrupting a real run.
     def exit_code(config: EvaluationRunConfig) -> int:
-        from karotte.firecracker import FirecrackerError
-        from karotte.modal_runtime import ModalError
-
         try:
             run_fn(config)
         except subprocess.CalledProcessError as e:
             return e.returncode
-        except (FirecrackerError, ModalError) as e:
+        except RunStartError as e:
             # One VM that can't start fails its run, not every run in the
             # invocation.
             logger.error(f"Run {config.run_id}: {e}")
@@ -878,9 +848,9 @@ def _run_without_ui(
         _print_output_paths(run_configs)
 
     # Log completion message with copy example if containers are preserved
-    if keep_containers and runtime != "firecracker":
+    if keep_containers and (hint := copy_hint(runtime, run_configs[0].run_id)):
         typer.secho(
-            f"\nContainers preserved. To copy data:\n  {copy_hint(runtime, run_configs[0].run_id)}",
+            f"\nContainers preserved. To copy data:\n  {hint}",
             fg=typer.colors.BLUE,
         )
 
@@ -920,9 +890,9 @@ def _plugin_mounts(folders: list[str]) -> list[str]:
     for index, folder in enumerate(folders):
         path = Path(folder).absolute()
         if ":" in str(path):
-            _print_and_abort(f"--plugin-path {path} can't contain ':'.")
+            abort(f"--plugin-path {path} can't contain ':'.")
         if not path.is_dir():
-            _print_and_abort(f"--plugin-path {path} isn't a folder.")
+            abort(f"--plugin-path {path} isn't a folder.")
         mounts.append(f"{path}:{PLUGIN_MOUNT_ROOT}/{index}:ro")
     return mounts
 
@@ -939,7 +909,7 @@ def _expand_mount_file_references(mounts: list[str]) -> list[str]:
         if spec.startswith("@"):
             file_path = Path(spec[1:])
             if not file_path.is_file():
-                _print_and_abort(f"Mount file not found: {file_path}")
+                abort(f"Mount file not found: {file_path}")
             for line in file_path.read_text().splitlines():
                 line = line.strip()
                 if not line or line.startswith("#"):
@@ -954,34 +924,21 @@ def _validate_mount_specs(mounts: list[str]) -> None:
     for spec in mounts:
         parts = spec.split(":")
         if len(parts) < 2 or len(parts) > 3:
-            _print_and_abort(
-                f"Invalid mount spec: {spec!r}. Expected format: source:target[:ro]"
-            )
+            abort(f"Invalid mount spec: {spec!r}. Expected format: source:target[:ro]")
         if len(parts) == 3 and parts[2] != "ro":
-            _print_and_abort(
+            abort(
                 f"Unsupported mount option {parts[2]!r} in {spec!r}. "
                 + "Only ':ro' (read-only) is supported."
             )
         target = parts[1]
         if not target or not target.startswith("/"):
-            _print_and_abort(
+            abort(
                 f"Mount target must be a non-empty absolute path, got {target!r} in {spec!r}"
             )
         if Path(os.path.normpath(target)).is_relative_to(PLUGIN_MOUNT_ROOT):
-            _print_and_abort(
+            abort(
                 f"{PLUGIN_MOUNT_ROOT} is reserved for --plugin-path, got {target!r} in {spec!r}"
             )
         source = Path(parts[0])
         if not source.exists():
-            _print_and_abort(
-                f"Mount source path does not exist: {parts[0]!r} in {spec!r}"
-            )
-
-
-def _print_and_abort(message: str) -> Never:
-    typer.secho(
-        message,
-        fg=typer.colors.RED,
-        err=True,
-    )
-    raise typer.Abort()
+            abort(f"Mount source path does not exist: {parts[0]!r} in {spec!r}")

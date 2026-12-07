@@ -19,13 +19,10 @@ from textual.widgets import Footer, Header
 
 from karotte import Runtime
 from karotte.build import get_container_build_command
-from karotte.load_tasks import load_task
 from karotte.run_helpers import (
     clean_up_old_containers,
     copy_hint,
-    get_container_run_command,
     run_containerized,
-    run_non_containerized,
 )
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.schemas.run_state import RunState
@@ -150,7 +147,6 @@ class KarotteApp(App[None]):
         self.build_secrets: Sequence[str] = ()
         self.cache_from: list[str] | None = None
         self.cache_to: list[str] | None = None
-        self.containerized: bool = True
         self.keep_containers: bool = False
         self.mounts: list[str] | None = None
         self.proxy_url: str | None = None
@@ -288,37 +284,26 @@ class KarotteApp(App[None]):
     async def _build_and_run(self) -> None:
         """Worker function that builds and runs containers/processes."""
         try:
-            if self.containerized:
-                # Create callback that will be called from thread when containers start
-                def on_containers_started():
-                    # Schedule WebSocket listeners to start in the app's event loop
-                    self.call_later(self.start_websocket_listeners)
+            # Create callback that will be called from thread when containers start
+            def on_containers_started():
+                # Schedule WebSocket listeners to start in the app's event loop
+                self.call_later(self.start_websocket_listeners)
 
-                # Run in thread pool since it uses subprocess
-                await anyio.to_thread.run_sync(
-                    partial(
-                        self._run_containerized_builds_and_runs,
-                        self.runtime,
-                        self.configs,
-                        self.dev,
-                        self.build_context,
-                        self.keep_containers,
-                        self.write_to_main_console,
-                        on_containers_started,
-                        self.mounts,
-                        self.proxy_url,
-                    )
-                )
-            else:
-                # Run non-containerized (already async)
-                await self._run_non_containerized(
-                    self.configs[0],
+            # Run in thread pool since it uses subprocess
+            await anyio.to_thread.run_sync(
+                partial(
+                    self._run_containerized_builds_and_runs,
+                    self.runtime,
+                    self.configs,
+                    self.dev,
+                    self.build_context,
+                    self.keep_containers,
                     self.write_to_main_console,
+                    on_containers_started,
+                    self.mounts,
+                    self.proxy_url,
                 )
-
-                # Start WebSocket listener for non-containerized mode
-                self.start_websocket_listeners()
-
+            )
         except Exception:
             self.run_failed = True
             error_msg = f"\n❌ Build/run failed:\n{traceback.format_exc()}\n"
@@ -434,29 +419,9 @@ class KarotteApp(App[None]):
 
         if output_callback:
             output_callback("\n=== All runs completed ===\n")
-            # A kept Firecracker run is its run directory, not a container.
-            if keep_containers and runtime != "firecracker":
+            if keep_containers and (hint := copy_hint(runtime, run_configs[0].run_id)):
                 output_callback("Containers preserved. To copy data:\n")
-                output_callback(f"  {copy_hint(runtime, run_configs[0].run_id)}\n")
-
-    async def _run_non_containerized(
-        self,
-        run_config: EvaluationRunConfig,
-        output_callback: Callable[[str], None] | None = None,
-    ):
-        """Run directly on host. Used by TUI worker."""
-        from karotte.mcp_servers.http_mcp_server import run_server as run_mcp_server
-
-        if output_callback:
-            output_callback(f"Starting run {run_config.run_id} on host...\n")
-
-        task = load_task(run_config)
-
-        with run_mcp_server(run_config.mcp_server_config):
-            await run_non_containerized(run_config, task)
-
-        if output_callback:
-            output_callback(f"Run {run_config.run_id} completed.\n")
+                output_callback(f"  {hint}\n")
 
     def start_websocket_listeners(self) -> None:
         """Start async tasks to listen to all WebSocket addresses."""
@@ -923,47 +888,17 @@ def _run_containerized_worker(
     parallel_runs: int = 1,
 ):
     """Run a single containerized evaluation run. Must be a module-level function for pickling."""
-    # Write output to log file that can be tailed
-    log_file = Path(f"/tmp/karotte_run_{run_config.run_id}.log")
-    if runtime in ("firecracker", "modal"):
-        run_containerized(
-            run_config,
-            runtime,
-            dev,
-            log_file=log_file,
-            keep_container=keep_container,
-            build_context=build_context,
-            mounts=mounts,
-            proxy_url=proxy_url,
-            parallel_runs=parallel_runs,
-        )
-        return
-
-    run_command, _ = get_container_run_command(
+    run_containerized(
         run_config,
         runtime,
         dev,
-        keep_container,
-        build_context,
-        mounts,
-        proxy_url,
+        log_file=Path(f"/tmp/karotte_run_{run_config.run_id}.log"),
+        keep_container=keep_container,
+        build_context=build_context,
+        mounts=mounts,
+        proxy_url=proxy_url,
         parallel_runs=parallel_runs,
     )
-
-    with open(log_file, "w") as f:
-        if runtime == "apple-container":
-            from karotte.apple_container import run_with_watchdog
-
-            run_with_watchdog(
-                run_command,
-                run_config,
-                True,
-                run_config.websocket_config.port,
-                stdout=f,
-                stderr=subprocess.STDOUT,
-            )
-        else:
-            subprocess.run(run_command, check=True, stdout=f, stderr=subprocess.STDOUT)
 
 
 if __name__ == "__main__":

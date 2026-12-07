@@ -20,7 +20,7 @@ import typer
 import websockets
 from websockets.asyncio.server import ServerConnection, serve
 
-from karotte import modal_runtime
+from karotte import modal_runtime, vm_host
 from karotte.build import get_container_build_command, require_builder
 from karotte.forwarded_env import EXIT_ON_RUN_ERROR_ENV_VAR
 from karotte.hardware import HardwareLimits
@@ -212,7 +212,7 @@ class TestProblems:
         addresses: list[str],
         reachable: bool,
     ):
-        monkeypatch.setattr(modal_runtime, "_resolve", lambda *_: addresses)  # pyright: ignore[reportUnknownLambdaType]
+        monkeypatch.setattr(vm_host, "resolve", lambda *_: addresses)  # pyright: ignore[reportUnknownLambdaType]
 
         problems = self._problems(proxy_url="https://proxy.example:8443/v1")
 
@@ -380,7 +380,7 @@ class TestRun:
         monkeypatch.setattr(modal_runtime, "load_task", lambda *_: task)  # pyright: ignore[reportUnknownLambdaType]
         limits = HardwareLimits(memory_bytes=8 * GIB, cpus=4, disk_bytes=50 * GIB)
         register_hardware_plugins(monkeypatch, limits={"a": lambda *_: limits})  # pyright: ignore[reportUnknownLambdaType]
-        monkeypatch.setattr(modal_runtime, "_owner", lambda: "me@laptop")
+        monkeypatch.setattr(modal_runtime, "owner", lambda: "me@laptop")
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
         monkeypatch.delenv("LOGURU_LEVEL", raising=False)
         return fake

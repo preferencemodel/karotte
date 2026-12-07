@@ -555,6 +555,7 @@ class TestCopyHint:
     def test_container_uses_export_not_cp(self):
         hint = copy_hint("apple-container", "abc")
 
+        assert hint is not None
         assert hint == export_hint("abc")
         assert "container export -o karotte_run_abc.tar karotte_run_abc" in hint
         assert "--no-same-owner --no-same-permissions" in hint

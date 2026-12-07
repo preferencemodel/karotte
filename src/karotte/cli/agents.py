@@ -5,6 +5,8 @@ from typing import Annotated
 import typer
 from loguru import logger
 
+from karotte.abort import abort
+
 app = typer.Typer(help="Inspect and manage the agents that can drive a run.")
 
 
@@ -152,12 +154,7 @@ def install(
     from karotte.create_env import EnvManifest
 
     if not is_containerized():
-        typer.secho(
-            "`karotte agents install` only runs inside a karotte image build.",
-            fg=typer.colors.RED,
-            err=True,
-        )
-        raise typer.Abort()
+        abort("`karotte agents install` only runs inside a karotte image build.")
 
     names = EnvManifest.model_validate_json(manifest.read_text()).agents
     if not names:

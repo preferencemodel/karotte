@@ -1,21 +1,19 @@
 """Shared helpers for running containerized evaluations."""
 
-import json
 import os
 import socket
 import stat
-import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Never
+from typing import TYPE_CHECKING
 
 import anyio
 import pydantic
-import typer
 from loguru import logger
 
 from karotte import Runtime
+from karotte.abort import abort
 from karotte.check_paths import split_loader_path
 from karotte.confinement import (
     Confinement,
@@ -26,11 +24,8 @@ from karotte.confinement import (
     reachable_as,
 )
 from karotte.container import demoted_uid_gid, is_containerized
-from karotte.forwarded_env import sandbox_env
-from karotte.hardware import container_run_args
-from karotte.load_tasks import load_task
 from karotte.model_spec import LITELLM_API_KEY_ENV, api_key_env_var, spec_for
-from karotte.runtime import get_engine, image_name
+from karotte.runtime import ContainerBackend, runtime_backend
 from karotte.save_artifact import local_artifact_dir
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.schemas.transcript import ErrorEvent, TaskCompletedEvent
@@ -67,7 +62,7 @@ def parse_config(config: str, prepare_only: bool = False) -> EvaluationRunConfig
         for error in json_validation_error.errors():
             loc = ".".join(str(x) for x in error["loc"]) or "(root)"
             error_msg += f"  - {loc}: {error['msg']}\n"
-        _print_and_abort(error_msg)
+        abort(error_msg)
 
     try:
         return _resolve_api_keys(
@@ -75,7 +70,7 @@ def parse_config(config: str, prepare_only: bool = False) -> EvaluationRunConfig
             prepare_only,
         )
     except pydantic.ValidationError:
-        _print_and_abort(
+        abort(
             "Failed to load evaluation run configuration. "
             + f"{config!r} does not contain a valid configuration."
         )
@@ -112,10 +107,10 @@ def _resolve_model_api_key(
         if not run_config.calls_model or prepare_only:
             return run_config
         if key is None:
-            _print_and_abort(
+            abort(
                 f"{env_var} is not set. karotte reads the API key for {run_config.model} from it; set it, or set model_api_key in the run config."
             )
-        _print_and_abort(
+        abort(
             f"The run config references {env_var!r} as the model API key, but it's not set as an environment variable."
         )
     return run_config.model_copy(update={"model_api_key": value})
@@ -206,81 +201,17 @@ def run_containerized(
         parallel_runs: How many runs are launched together; a VM runtime
             splits the host's free disk between them.
     """
-    if runtime == "firecracker":
-        from karotte.firecracker.vm import run_firecracker
-
-        run_firecracker(
-            run_config,
-            dev=dev,
-            log_file=log_file,
-            keep_vm=keep_container,
-            build_context=build_context,
-            mounts=mounts,
-            proxy_url=proxy_url,
-            prepare_only=prepare_only,
-            parallel_runs=parallel_runs,
-        )
-        return
-
-    if runtime == "modal":
-        from karotte.modal_runtime import run_modal
-
-        run_modal(
-            run_config,
-            log_file=log_file,
-            build_context=build_context,
-            mounts=mounts,
-            proxy_url=proxy_url,
-        )
-        return
-
-    run_command, _ = get_container_run_command(
+    runtime_backend(runtime).run(
         run_config,
-        runtime,
-        dev,
-        keep_container,
-        build_context,
-        mounts,
-        proxy_url,
-        prepare_only,
-        parallel_runs,
+        dev=dev,
+        log_file=log_file,
+        keep_container=keep_container,
+        build_context=build_context,
+        mounts=mounts,
+        proxy_url=proxy_url,
+        prepare_only=prepare_only,
+        parallel_runs=parallel_runs,
     )
-
-    # Only attach TTY when outputting to stdout (not when redirecting to log file)
-    # This avoids TTY issues when running in the TUI with multiprocessing
-    # Insert TTY flags right after "run" subcommand
-    if log_file is None and sys.stdin.isatty():
-        run_index = run_command.index("run") + 1
-        run_command.insert(run_index, "--interactive")
-        run_command.insert(run_index, "--tty")
-
-    # A held env is ended by an external stop (podman stop / pod delete), which
-    # makes the container — and thus `podman run` — exit non-zero; that is the
-    # expected way to end a hold, not a failure. For a real run a non-zero exit
-    # is a genuine failure and must propagate.
-    check = not prepare_only
-
-    if runtime == "apple-container":
-        from karotte.apple_container import run_with_watchdog
-
-        port = None if prepare_only else run_config.websocket_config.port
-        if log_file:
-            with open(log_file, "w") as f:
-                run_with_watchdog(
-                    run_command,
-                    run_config,
-                    check,
-                    port,
-                    stdout=f,
-                    stderr=subprocess.STDOUT,
-                )
-        else:
-            run_with_watchdog(run_command, run_config, check, port)
-    elif log_file:
-        with open(log_file, "w") as f:
-            subprocess.run(run_command, check=check, stdout=f, stderr=subprocess.STDOUT)
-    else:
-        subprocess.run(run_command, check=check)
 
 
 def get_container_run_command(
@@ -313,128 +244,19 @@ def get_container_run_command(
         A tuple of (command, updated_config). The config may be modified
         if transcript_file path needs to be transformed for container mount.
     """
-    task = load_task(run_config)
-    engine = get_engine(runtime)
-
-    if runtime == "apple-container":
-        from karotte import apple_container
-
-        return apple_container.get_run_command(
-            run_config,
-            task,
-            dev,
-            keep_container,
-            build_context,
-            mounts,
-            proxy_url,
-            prepare_only,
-            parallel_runs,
-        )
-
-    command = [*_engine_command(runtime), "run"]
-
-    if runtime == "docker:gvisor":
-        command.extend(["--runtime=runsc", "--env", "KAROTTE_SANDBOX=gvisor"])
-        # SYS_ADMIN lets student sessions be put in a PID namespace, which is
-        # how they get reaped race-free before grading. Safe to add under
-        # gVisor, which services syscalls in userspace rather than passing them
-        # to the host kernel; eval pods add it for the same reason.
-        command.append("--cap-add=SYS_ADMIN")
-        # Without it, root can't read the student's /proc/<pid>/smaps under
-        # gVisor, so the memory watchdog weighs nothing and never reaps.
-        command.append("--cap-add=SYS_PTRACE")
-    else:
-        command.extend(["--env", "KAROTTE_SANDBOX=runc"])
-
-    command.extend(["--security-opt", "seccomp=unconfined"])
-
-    command.extend(
-        [
-            "--cap-add=NET_ADMIN",
-            "--name",
-            f"karotte_run_{run_config.run_id}",
-        ]
+    backend = runtime_backend(runtime)
+    if not isinstance(backend, ContainerBackend):
+        raise ValueError(f"The {runtime} runtime doesn't run a container command")
+    return backend.run_command(
+        run_config,
+        dev=dev,
+        keep_container=keep_container,
+        build_context=build_context,
+        mounts=mounts,
+        proxy_url=proxy_url,
+        prepare_only=prepare_only,
+        parallel_runs=parallel_runs,
     )
-
-    # A held env streams no transcript, so don't pin the host websocket port
-    # for the (indefinite) lifetime of the hold.
-    if not prepare_only:
-        command.extend(
-            [
-                "--publish",
-                f"127.0.0.1:{run_config.websocket_config.port}:{run_config.websocket_config.port}",
-            ]
-        )
-
-    if not keep_container:
-        command.append("--rm")
-
-    if dev:
-        src_path = Path(build_context).absolute() / "src" / "environment"
-        command.extend(
-            [
-                "--mount",
-                f"type=bind,source={src_path},target=/root/.venv/lib/python3.12/site-packages/environment/",
-            ]
-        )
-
-    for mount_spec in mounts or []:
-        parts = mount_spec.split(":")
-        source = str(Path(parts[0]).absolute())
-        mount_arg = f"type=bind,source={source},target={parts[1]}"
-        if len(parts) == 3 and parts[2] == "ro":
-            mount_arg += ",readonly"
-        command.extend(["--mount", mount_arg])
-
-    command.extend(container_run_args(task, runtime))
-
-    if run_config.transcript_file:
-        file_path = Path(run_config.transcript_file).absolute()
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        _give_to_sudo_user(file_path.parent)
-        command.extend(
-            [
-                "--mount",
-                f"type=bind,source={file_path.parent},target=/out",
-            ]
-        )
-        run_config = run_config.model_copy(
-            update={"transcript_file": f"/out/{file_path.name}"}
-        )
-
-    if proxy_url:
-        command.extend(["--env", f"ANTHROPIC_BASE_URL={proxy_url}"])
-        # Generic proxy endpoint for CLI agents, which route their provider
-        # through the same proxy (see MistralVibeAgent) rather than the
-        # Anthropic-specific base URL the builtin loop uses.
-        command.extend(["--env", f"KAROTTE_PROXY_URL={proxy_url}"])
-
-    for var, value in sandbox_env(m.split(":")[1] for m in mounts or []).items():
-        command.extend(["--env", f"{var}={value}"])
-
-    command.append(f"localhost/{image_name()}" if engine == "podman" else image_name())
-
-    command.extend(
-        [
-            "/root/.venv/bin/karotte",
-            "run",
-            "--no-containerized",
-            *(["--prepare-only"] if prepare_only else []),
-            "--config",
-            run_config.model_dump_json(),
-        ]
-    )
-
-    return command, run_config
-
-
-def _give_to_sudo_user(path: Path) -> None:
-    """Under sudo, hand the host output dir to the invoking user, since the container chowns outputs to its owner."""
-    if os.geteuid() != 0 or "SUDO_UID" not in os.environ:
-        return
-    uid = int(os.environ["SUDO_UID"])
-    gid = int(os.environ.get("SUDO_GID", uid))
-    os.chown(path, uid, gid, follow_symlinks=False)
 
 
 def chown_outputs(run_config: EvaluationRunConfig) -> None:
@@ -683,19 +505,9 @@ def ports_in_use(ports: list[int]) -> list[int]:
     return taken
 
 
-def copy_hint(runtime: Runtime, run_id: str) -> str:
+def copy_hint(runtime: Runtime, run_id: str) -> str | None:
     """How to copy a kept container's workdir to the host."""
-    if runtime == "apple-container":
-        from karotte.apple_container import export_hint
-
-        return export_hint(run_id)
-    return f"{get_engine(runtime)} cp karotte_run_{run_id}:/workdir/ ./out/"
-
-
-def _engine_command(runtime: Runtime) -> list[str]:
-    # CI runners need sudo for the container runtime.
-    engine = get_engine(runtime)
-    return ["sudo", engine] if os.environ.get("CI") else [engine]
+    return runtime_backend(runtime).copy_hint(run_id)
 
 
 def stop_containers(runtime: Runtime, run_ids: list[str]) -> None:
@@ -705,32 +517,7 @@ def stop_containers(runtime: Runtime, run_ids: list[str]) -> None:
     ``--prepare-only`` envs — when the launching process is interrupted, so the
     blocking ``podman run`` returns instead of hanging.
     """
-    if runtime == "apple-container":
-        from karotte import apple_container
-
-        apple_container.stop_containers(run_ids)
-        return
-
-    if runtime == "firecracker":
-        from karotte.firecracker.vm import stop_vms
-
-        stop_vms(run_ids)
-        return
-
-    if runtime == "modal":
-        from karotte.modal_runtime import stop_sandboxes
-
-        stop_sandboxes(run_ids)
-        return
-
-    names = [f"karotte_run_{run_id}" for run_id in run_ids]
-    result = subprocess.run(
-        [*_engine_command(runtime), "stop", *names], capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        logger.warning(
-            f"Failed to stop containers: {result.stderr.strip() or 'unknown error'}"
-        )
+    runtime_backend(runtime).stop(run_ids)
 
 
 def clean_up_old_containers(runtime: Runtime, run_ids: list[str]) -> None:
@@ -745,52 +532,7 @@ def clean_up_old_containers(runtime: Runtime, run_ids: list[str]) -> None:
         runtime: Container runtime to use (podman or docker).
         run_ids: Run IDs for this invocation (e.g. from ``run_configs``).
     """
-    from loguru import logger
-
-    prefix = common_run_id_prefix(run_ids)
-    if runtime == "apple-container":
-        from karotte import apple_container
-
-        apple_container.clean_up_old_containers(prefix)
-        return
-
-    if runtime == "firecracker":
-        from karotte.firecracker.vm import clean_up_vms
-
-        clean_up_vms(prefix)
-        return
-
-    if runtime == "modal":
-        from karotte.modal_runtime import clean_up_sandboxes
-
-        clean_up_sandboxes(prefix)
-        return
-
-    engine = _engine_command(runtime)
-    name_filter = f"karotte_run_{prefix}"
-
-    result = subprocess.run(
-        [*engine, "ps", "-a", "--filter", f"name={name_filter}", "-q"],
-        capture_output=True,
-        text=True,
-    )
-
-    if result.returncode != 0:
-        logger.warning(
-            f"Failed to list containers: {result.stderr.strip() or 'unknown error'}"
-        )
-        return
-
-    container_ids = result.stdout.strip().split()
-
-    if container_ids:
-        rm_result = subprocess.run(
-            [*engine, "rm", "--force", *container_ids], capture_output=True, text=True
-        )
-        if rm_result.returncode != 0:
-            logger.warning(
-                f"Failed to remove containers: {rm_result.stderr.strip() or 'unknown error'}"
-            )
+    runtime_backend(runtime).clean_up(common_run_id_prefix(run_ids))
 
 
 def _maybe_block_internet(
@@ -824,94 +566,6 @@ def _maybe_block_internet(
         )
     logger.info("Student firewall checked: every canary was refused")
     return True
-
-
-_DAEMON_JSON_PATH = Path("/etc/docker/daemon.json")
-
-_BASE_RUNSC_ARGS = [
-    "-net-raw",
-    "--systrap-disable-syscall-patching",
-    "-overlay2=none",
-    "-file-access=shared",
-    "-network=sandbox",
-    "--net-disconnect-ok",
-]
-
-_GVISOR_SETUP_INSTRUCTIONS = """\
-The docker:gvisor runtime requires runsc to be registered with specific \
-arguments in the Docker daemon configuration.
-
-Run the following commands to set it up:
-
-```
-sudo tee /etc/docker/daemon.json <<'EOF'
-{{
-    "runtimes": {{
-        "runsc": {{
-            "path": "{runsc}",
-            "runtimeArgs": ["{args}"]
-        }}
-    }}
-}}
-EOF
-```
-
-Then reload the Docker daemon configuration:
-```
-sudo systemctl reload docker
-```
-
-runsc needs the gvisor-bin/ directory from its release next to it.
-"""
-
-
-def validate_gvisor_runtime(daemon_json_path: Path = _DAEMON_JSON_PATH) -> None:
-    """Validate that runsc is installed and the Docker daemon is configured correctly.
-
-    Aborts with setup instructions if the configuration is missing or incomplete.
-    """
-    import shutil
-
-    required_args = _BASE_RUNSC_ARGS
-    runsc = shutil.which("runsc")
-    if not runsc:
-        _print_and_abort(
-            "runsc (gVisor) is not installed. Install gvisor first:\n\n  https://gvisor.dev/docs/user_guide/install/"
-        )
-    instructions = _GVISOR_SETUP_INSTRUCTIONS.format(
-        runsc=runsc, args='", "'.join(required_args)
-    )
-
-    if not daemon_json_path.exists():
-        _print_and_abort(f"{daemon_json_path} not found.\n\n" + instructions)
-
-    try:
-        config = json.loads(daemon_json_path.read_text())
-    except (json.JSONDecodeError, OSError) as e:
-        _print_and_abort(f"Failed to read {daemon_json_path}: {e}\n\n" + instructions)
-
-    runsc_config = config.get("runtimes", {}).get("runsc")
-    if runsc_config is None:
-        _print_and_abort(
-            f"runsc runtime is not registered in {daemon_json_path}.\n\n" + instructions
-        )
-
-    runtime_args = runsc_config.get("runtimeArgs", [])
-    missing_args = [arg for arg in required_args if arg not in runtime_args]
-    if missing_args:
-        _print_and_abort(
-            f"runsc runtime in {daemon_json_path} is missing required arguments: {', '.join(missing_args)}\n\n"
-            + instructions
-        )
-
-
-def _print_and_abort(message: str) -> Never:
-    typer.secho(
-        message,
-        fg=typer.colors.RED,
-        err=True,
-    )
-    raise typer.Abort()
 
 
 def harden_filesystem() -> list[Path]:
@@ -985,7 +639,7 @@ def _sanitize_env_var(var: str) -> None:
         # empty string as a single empty component (i.e. the cwd) — the exact
         # thing this function exists to prevent. If every entry was rejected,
         # something is badly wrong with the container; refuse to continue.
-        _print_and_abort(
+        abort(
             f"PATH sanitization rejected every entry. Original: {original_value!r}; rejected: {os.pathsep.join(rejected)!r}"
         )
 

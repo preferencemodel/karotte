@@ -30,9 +30,9 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal, Never, final
 
-import typer
 from loguru import logger
 
+from karotte.abort import abort
 from karotte.confinement import (
     _FREE_DISK_FRACTION,  # pyright: ignore[reportPrivateUsage]
     DISK_BUDGET_ENV_VAR,
@@ -45,7 +45,7 @@ from karotte.confinement import (
 from karotte.forwarded_env import sandbox_env
 from karotte.hardware import VmSize, vm_size
 from karotte.plugin_path import PLUGIN_MOUNT_ROOT
-from karotte.runtime import image_name
+from karotte.runtime import ContainerBackend, Engine, Launch, image_name
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.staged_mounts import (
     STAGED_MOUNTS_DIR,
@@ -523,9 +523,10 @@ def _query(
 
 
 def _abort(message: str) -> Never:
-    message += "\nTo run without a VM, use `--runtime docker` (or `--runtime podman`)."
-    typer.secho(message, fg=typer.colors.RED, err=True)
-    raise typer.Abort()
+    abort(
+        message
+        + "\nTo run without a VM, use `--runtime docker` (or `--runtime podman`)."
+    )
 
 
 WATCHDOG_INTERVAL_S = 30.0
@@ -738,3 +739,94 @@ def run_with_watchdog(
     if check and returncode != 0:
         raise subprocess.CalledProcessError(returncode, list(command))
     return returncode
+
+
+class AppleContainerBackend(ContainerBackend):
+    @property
+    def engine(self) -> Engine:
+        return "container"
+
+    def build_preflight(self) -> None:
+        validate_container_runtime()
+
+    def build_command(
+        self,
+        build_context: str,
+        tag: str,
+        cache_from: Sequence[str],
+        cache_to: Sequence[str],
+        build_secrets: Sequence[str],
+    ) -> list[str]:
+        from karotte.build import secret_flags
+
+        secrets = secret_flags(build_secrets)
+        check_build_context(build_context)
+        if cache_from or cache_to:
+            logger.warning(
+                "Apple `container` build has no build cache options; ignoring them"
+            )
+        return [
+            CONTAINER,
+            "build",
+            *secrets,
+            "--file",
+            "Containerfile",
+            "--tag",
+            tag,
+            build_context,
+        ]
+
+    def preflight(self, launch: Launch) -> None:
+        validate_container_runtime(launch.required_hardware)
+
+    def pick_ports(
+        self, run_configs: list[EvaluationRunConfig]
+    ) -> list[EvaluationRunConfig]:
+        return assign_host_ports(run_configs)
+
+    def run_command(
+        self,
+        run_config: EvaluationRunConfig,
+        *,
+        dev: bool,
+        keep_container: bool,
+        build_context: str,
+        mounts: list[str] | None,
+        proxy_url: str | None,
+        prepare_only: bool,
+        parallel_runs: int,
+    ) -> tuple[list[str], EvaluationRunConfig]:
+        from karotte.load_tasks import load_task
+
+        return get_run_command(
+            run_config,
+            load_task(run_config),
+            dev,
+            keep_container,
+            build_context,
+            mounts,
+            proxy_url,
+            prepare_only,
+            parallel_runs,
+        )
+
+    def launch(
+        self,
+        command: list[str],
+        run_config: EvaluationRunConfig,
+        check: bool,
+        websocket_port: int | None,
+        **popen_kwargs: Any,
+    ) -> None:
+        _ = run_with_watchdog(
+            command, run_config, check, websocket_port, **popen_kwargs
+        )
+
+    def stop(self, run_ids: list[str]) -> None:
+        stop_containers(run_ids)
+
+    def clean_up(self, prefix: str) -> None:
+        clean_up_old_containers(prefix)
+
+    def copy_hint(self, run_id: str) -> str | None:
+        return export_hint(run_id)

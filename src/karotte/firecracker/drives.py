@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from karotte.vm_host import copy_plain
+
 MIB = 1 << 20
 GIB = 1 << 30
 
@@ -262,29 +264,3 @@ def _debugfs_script(
             check=False,
             cwd=cwd,
         ).stdout
-
-
-def copy_plain(src: Path, dest: Path) -> None:
-    """Copy regular files and directories only: no symlinks, devices, owners
-    or mode bits from the guest."""
-    if not src.is_dir():
-        return
-    for dirpath, dirnames, filenames in os.walk(src):
-        rel = Path(dirpath).relative_to(src)
-        target_dir = dest / rel
-        # A link already on the host at a path the guest names would carry
-        # the copy outside ``dest``.
-        if rel != Path(".") and target_dir.is_symlink():
-            dirnames.clear()
-            continue
-        target_dir.mkdir(parents=True, exist_ok=True)
-        dirnames[:] = [
-            d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))
-        ]
-        for name in filenames:
-            path = os.path.join(dirpath, name)
-            if stat.S_ISREG(os.lstat(path).st_mode):
-                out = target_dir / name
-                if out.is_symlink():
-                    out.unlink()
-                shutil.copyfile(path, out)
