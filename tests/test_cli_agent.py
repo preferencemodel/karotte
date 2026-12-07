@@ -297,6 +297,8 @@ class TestForwarder:
         needs: a call there stops at the forwarder."""
         agent = _agent(tmp_path, monkeypatch)
         monkeypatch.setattr(_EchoAgent, "model_paths", ("/v1/chat/completions",))
+        # A provider at an address nothing listens on.
+        monkeypatch.setattr(_EchoAgent, "provider_url", "http://127.0.0.1:1")
         await agent.start(MagicMock())
         try:
             async with aiohttp.ClientSession() as session:

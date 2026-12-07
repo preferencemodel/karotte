@@ -265,7 +265,8 @@ CLI agents differ from `builtin` in a few ways:
   Without a proxy (no `--proxy` and no plugin default), Karotte listens on a local port and forwards the agent's model calls from there to the provider, adding the API key itself.
   The agent gets a placeholder key, so the real one never reaches the student.
   It forwards only the model calls the agent's CLI makes, such as `POST /v1/messages` for `claude-code` and `POST /v1/responses` for `codex`.
-  A call to anything else in the provider's API gets a 403, because the key reaches that too.
+  A call to anything else in the provider's API gets a 403, because the key reaches that too: the agent can't list, upload or delete files, batches or other stored objects.
+  The forwarder doesn't read the body of a model call, so a call that names a stored object by an id the agent already knows still goes through.
 - `mistral-vibe` sends its calls to `<proxy>/v1` as an OpenAI-compatible endpoint, or through that forwarder to Mistral's API when there's no proxy.
   `grok-build` does the same with the proxy, or goes through the forwarder to xAI's API without one.
   `claude-code` sends Anthropic-style calls to `<proxy>/v1/messages`, or through the forwarder to Anthropic's API.
@@ -345,8 +346,11 @@ CLI agents differ from `builtin` in a few ways:
   The location is `VERTEXAI_LOCATION` or `VERTEX_LOCATION`, or `global` if neither is set.
   It needs `google-auth`, which `karotte[gcs]` installs.
   It only passes on calls that generate content, so agy can't use those credentials for anything else.
-  It also refuses a call that names a file by URI, cached content or a retrieval store, because Vertex AI would read those with the same credentials.
+- For agy, with a key or on Vertex AI, the forwarder also reads each call and sends on one of its own making.
+  It refuses a file by reference, cached content, and any tool but function calls, web search, URL context and code execution, because Google would read those with the forwarder's credentials.
+  It refuses a field it doesn't know.
   agy sends its files inline, so this doesn't limit it.
+  The model can still search the web and fetch URLs.
 - Its shell and file tools replace `bash`, `view_lines_in_file`, `view_image_file` and `replace_in_file`.
   The transcript records them under agy's names, such as `run_command`, `view_file` and `write_to_file`, and the task's tools as `mcp__karotte__<tool>`.
   Some of agy's tool results are summaries: for `view_file`, the transcript shows the file's size rather than its content.

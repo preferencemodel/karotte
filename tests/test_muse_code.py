@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+import aiohttp
 import pytest
 from mcp.types import ImageContent, TextContent
 
@@ -157,6 +158,28 @@ class TestMuseCodeAgent:
                 "metadata": {"muse-code": {"limit": {"output": 128000}}},
             }
         ]
+
+    @pytest.mark.asyncio
+    async def test_its_forwarder_passes_on_only_its_calls_to_the_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """The key reaches the rest of the provider's API, which Muse Code
+        does not call: only its model list, answered here, and the model."""
+        forwarder = _agent(tmp_path, monkeypatch)._make_forwarder()  # pyright: ignore[reportPrivateUsage]
+        assert forwarder is not None
+        forwarder.upstream = "http://127.0.0.1:1"  # nothing listens there
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{url}/muse-code/models") as listed:
+                    assert listed.status == 200
+                async with session.get(f"{url}/v1/files") as other:
+                    assert other.status == 403
+                async with session.post(f"{url}/v1/responses", data=b"{}") as call:
+                    # Sent on, to a provider this test does not have.
+                    assert call.status == 502
+        finally:
+            await forwarder.stop()
 
     def test_forwards_to_a_proxy_even_without_a_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

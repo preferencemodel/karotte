@@ -10,7 +10,6 @@ way too when the run has a key.
 """
 
 import asyncio
-import gzip
 import json
 import os
 import re
@@ -49,6 +48,10 @@ _DROPPED_REQUEST_HEADERS: Final = _HOP_BY_HOP | {
     "authorization",
     "x-api-key",
     "x-goog-api-key",
+    # An upstream that honors these would read a POST as another method.
+    "x-http-method-override",
+    "x-http-method",
+    "x-method-override",
 }
 
 _DROPPED_RESPONSE_HEADERS: Final = _HOP_BY_HOP | {"content-length"}
@@ -71,8 +74,11 @@ class ModelForwarder:
 
     ``paths`` are the only paths passed on, and only as POST: the calls the
     agent makes to the model. The key reaches the rest of the provider's API
-    too (files, batches, stored objects of other runs), which no agent needs.
-    None passes everything.
+    too, which no agent needs: listing, uploading and deleting files, batches
+    and other stored objects. None passes everything.
+
+    The body of a passed call is not read, so a call to the model that names a
+    stored object by an id the agent already knows still goes through.
     """
 
     def __init__(
@@ -281,7 +287,7 @@ class MuseForwarder(ModelForwarder):
 
 
 _GEMINI_API_GENERATE: Final = re.compile(
-    r"/v1beta/models/(\w[\w.-]*):(generateContent|streamGenerateContent)"
+    r"/v1beta/models/(\w[\w.-]*):(generateContent|streamGenerateContent)", re.ASCII
 )
 
 # What of the agent's request reaches Google. Anything else of it could
@@ -294,23 +300,97 @@ _GEMINI_PASSED_QUERY: Final[Mapping[str, frozenset[str]]] = {
     "alt": frozenset({"sse", "json"})
 }
 
-# Fields that name something in the project, which Google would read with the
-# forwarder's credentials and hand to the agent: a file by URI (a storage
-# bucket's, an uploaded file's), cached content, a retrieval store. Compared without case or
-# underscores, as a lenient parser might read them.
-_GEMINI_PROJECT_KEYS: Final = frozenset({"cachedcontent", "retrieval", "fileuri"})
+# What a request to generate content may carry. Google reads what a request
+# names with the forwarder's credentials and hands it to the agent: cached
+# content, a file by reference, a retrieval or file search store. So only the
+# fields and tools named here pass, by where they stand in the request: a tool's
+# own parameters, a call's arguments and a tool's result are the task's data and
+# may use any name. Names are compared without case or underscores, as a lenient
+# parser might read them.
+_GEMINI_REQUEST_FIELDS: Final = frozenset(
+    {
+        "contents",
+        "systeminstruction",
+        "tools",
+        "toolconfig",
+        "generationconfig",
+        "safetysettings",
+    }
+)
+_GEMINI_TOOLS: Final = frozenset(
+    {
+        "functiondeclarations",
+        "googlesearch",
+        "googlesearchretrieval",
+        "codeexecution",
+        "urlcontext",
+    }
+)
+_GEMINI_FILE_BY_REFERENCE: Final = "filedata"
+
+_GEMINI_MAX_BODY_BYTES: Final = 64 * 1024 * 1024
+"""The most a compressed request body may expand to: well above the 20 MB the
+API takes, well below what would exhaust the harness."""
 
 
-def _names_a_project_resource(value: object) -> bool:
-    if isinstance(value, list):
-        return any(_names_a_project_resource(item) for item in value)
-    if not isinstance(value, dict):
-        return False
-    return any(
-        str(key).replace("_", "").lower() in _GEMINI_PROJECT_KEYS
-        or _names_a_project_resource(item)
-        for key, item in value.items()
-    )
+def _field(key: object) -> str:
+    return str(key).replace("_", "").lower()
+
+
+def _dicts(value: object) -> list[dict[object, object]]:
+    """``value`` as the objects it holds: itself, or a list's items."""
+    items: list[object] = value if isinstance(value, list) else [value]
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _refuse_parts(content: object) -> None:
+    """Refuse a file by reference among ``content``'s parts, or among the
+    parts of a tool's result there."""
+    for holder in _dicts(content):
+        for key, parts in holder.items():
+            if _field(key) != "parts":
+                continue
+            for part in _dicts(parts):
+                for name, value in part.items():
+                    if _field(name) == _GEMINI_FILE_BY_REFERENCE:
+                        msg = "a request that names a file by reference"
+                        raise _Refused(msg)
+                    if _field(name) == "functionresponse":
+                        _refuse_parts(value)
+
+
+def _refuse_project_resources(request: dict[object, object]) -> None:
+    """Refuse a request to generate content that carries anything but the
+    fields and tools named above, or a file by reference."""
+    for key, value in request.items():
+        field = _field(key)
+        if field not in _GEMINI_REQUEST_FIELDS:
+            raise _Refused(f"a request with the field {key!r}")
+        if field in ("contents", "systeminstruction"):
+            _refuse_parts(value)
+        elif field == "tools":
+            for tool in _dicts(value):
+                for kind in tool:
+                    if _field(kind) not in _GEMINI_TOOLS:
+                        raise _Refused(f"a request with the tool {kind!r}")
+
+
+def _inflate(body: bytes, *, raw: bool = False) -> bytes:
+    """``body`` decompressed, gzip or zlib (or ``raw`` deflate), refusing one
+    that expands past the limit."""
+    inflater = zlib.decompressobj(wbits=-15 if raw else 47)
+    plain = inflater.decompress(body, _GEMINI_MAX_BODY_BYTES)
+    if inflater.unconsumed_tail:
+        msg = "a body that expands past the limit"
+        raise _Refused(msg)
+    return plain
+
+
+def _no_constant(name: str) -> object:
+    """``NaN`` and ``Infinity`` are not JSON, and would be written out again
+    as they came."""
+    msg = f"{name} is not JSON"
+    raise ValueError(msg)
 
 
 def _each_key_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -328,9 +408,10 @@ class _GeminiApiForwarder(ModelForwarder):
     the forwarder's own making.
 
     The credentials reach more than the model, and Google reads what a request
-    names with them. So the request it gets is a JSON object that names nothing
-    in the project, parsed and written out again as ``application/json``, with
-    a few named headers and ``alt`` of the agent's and nothing else.
+    names with them. So the request it gets is a JSON object of known fields
+    and tools that names no file by reference, parsed and written out again as
+    ``application/json``, with a few named headers and ``alt`` of the agent's
+    and nothing else. Web search and URL fetching by the model still pass.
     """
 
     def _generate(self, request: web.Request) -> tuple[str, str, str] | None:
@@ -361,25 +442,31 @@ class _GeminiApiForwarder(ModelForwarder):
     def _request_body(self, request: web.Request, body: bytes | None) -> bytes | None:
         """What was checked, written out again; never the agent's own bytes."""
         encoding = request.headers.get("Content-Encoding", "identity").lower()
+        body = body or b""
         try:
             if encoding == "gzip":
-                body = gzip.decompress(body or b"")
+                body = _inflate(body)
             elif encoding == "deflate":
-                body = zlib.decompress(body or b"")
+                try:
+                    body = _inflate(body)
+                except zlib.error:
+                    body = _inflate(body, raw=True)
             elif encoding != "identity":
                 raise _Refused(f"a body encoded as {encoding}")
-            parsed: object = json.loads(body or b"{}", object_pairs_hook=_each_key_once)
-        except (OSError, EOFError, ValueError, zlib.error) as e:
+            parsed: object = json.loads(
+                body or b"{}",
+                object_pairs_hook=_each_key_once,
+                parse_constant=_no_constant,
+            )
+            if not isinstance(parsed, dict):
+                # Fields by position have no keys to check.
+                msg = "a body that is not a JSON object"
+                raise _Refused(msg)
+            _refuse_project_resources(parsed)
+            return json.dumps(parsed).encode()
+        except (OSError, EOFError, ValueError, zlib.error, RecursionError) as e:
             msg = "a body that is not JSON with each key once"
             raise _Refused(msg) from e
-        if not isinstance(parsed, dict):
-            # Fields by position have no keys to check.
-            msg = "a body that is not a JSON object"
-            raise _Refused(msg)
-        if _names_a_project_resource(parsed):
-            msg = "a request that names a file by URI, cached content or a retrieval store"
-            raise _Refused(msg)
-        return json.dumps(parsed).encode()
 
 
 class GeminiForwarder(_GeminiApiForwarder):

@@ -66,6 +66,10 @@ async def _echo_request(request: web.Request) -> web.Response:
     )
 
 
+async def _method_override(request: web.Request) -> web.Response:
+    return web.json_response(request.headers.get("X-HTTP-Method-Override"))
+
+
 async def _accept_encoding(request: web.Request) -> web.Response:
     return web.json_response(request.headers.get("Accept-Encoding"))
 
@@ -118,6 +122,7 @@ async def upstream() -> AsyncIterator[str]:
     app.router.add_route("*", "/v1/echo", _echo)
     app.router.add_post("/v1/echo-body", _echo_body)
     app.router.add_get("/v1/accept-encoding", _accept_encoding)
+    app.router.add_post("/v1/method-override", _method_override)
     app.router.add_post("/v1/limited", _rate_limited)
     app.router.add_post("/v1/limited-gzip", _rate_limited_gzip)
     app.router.add_route("*", "/v1beta/{tail:.*}", _echo)
@@ -468,6 +473,38 @@ class TestPaths:
     ):
         assert await self._status(upstream, method, path) == 403
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "path", ["/v1/echo%2F..%2Ffiles", "/v1/echo/../files", "/v1//echo"]
+    )
+    async def test_refuses_a_path_written_to_look_like_one_it_was_given(
+        self, upstream: str, path: str
+    ):
+        forwarder = ModelForwarder(upstream, _KEY, ["/v1/echo"])
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(URL(f"{url}{path}", encoded=True)) as response:
+                    assert response.status in (403, 404)
+        finally:
+            await forwarder.stop()
+
+    @pytest.mark.asyncio
+    async def test_drops_a_header_that_would_have_the_post_read_as_another_method(
+        self, upstream: str
+    ):
+        forwarder = ModelForwarder(upstream, _KEY, ["/v1/method-override"])
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    f"{url}/v1/method-override",
+                    headers={"X-HTTP-Method-Override": "DELETE"},
+                ) as response:
+                    assert await response.json() is None
+        finally:
+            await forwarder.stop()
+
 
 class TestGeminiForwarder:
     @pytest.mark.asyncio
@@ -501,8 +538,18 @@ class TestGeminiForwarder:
                 "/v1beta/models/gemini-3.8-flash:generateContent",
                 b'{"cachedContent": "cachedContents/1"}',
             ),
+            (
+                "/v1beta/models/gemini-3.8-flash:generateContent",
+                b'{"tools": [{"fileSearch": {"fileSearchStoreNames": ["s/1"]}}]}',
+            ),
         ],
-        ids=["files", "cached-contents", "names-a-file", "names-cached-content"],
+        ids=[
+            "files",
+            "cached-contents",
+            "names-a-file",
+            "names-cached-content",
+            "names-a-file-search-store",
+        ],
     )
     async def test_refuses_what_reaches_past_the_model(
         self, upstream: str, path: str, body: bytes
@@ -517,6 +564,28 @@ class TestGeminiForwarder:
                     assert response.status == 403
         finally:
             await forwarder.stop()
+
+    @pytest.mark.asyncio
+    async def test_sends_a_request_of_its_own_making(self, upstream: str):
+        forwarder = GeminiForwarder(upstream, _KEY)
+        url = await forwarder.start()
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    f"{url}/v1beta/models/gemini-3.8-flash:generateContent",
+                    params={"alt": "json", "key": "abc", "$ct": "application/x"},
+                    data=b'{ "contents" : [ ] }',
+                    headers={"x-custom": "dropped", "x-goog-api-key": "placeholder"},
+                ) as response:
+                    seen = await response.json()
+        finally:
+            await forwarder.stop()
+        assert seen["path_qs"] == (
+            "/v1beta/models/gemini-3.8-flash:generateContent?alt=json"
+        )
+        assert seen["body"] == '{"contents": []}'
+        assert seen["custom"] is None
+        assert seen["goog_api_key"] == _KEY
 
 
 class TestMuseForwarder:
@@ -687,40 +756,132 @@ class TestVertexForwarder:
         [
             {"contents": [{"parts": [{"fileData": {"fileUri": "gs://bucket/o"}}]}]},
             {"contents": [{"parts": [{"file_data": {"file_uri": "gs://bucket/o"}}]}]},
-            {"contents": [{"parts": [{"fileData": {"FILE_URI": "gs://bucket/o"}}]}]},
+            {"contents": [{"parts": [{"FILE_DATA": {"fileUri": "gs://bucket/o"}}]}]},
             {"contents": [{"parts": [{"fileData": {"fileUri": "https://storage/o"}}]}]},
+            {"systemInstruction": {"parts": [{"fileData": {"fileUri": "gs://b/o"}}]}},
+            {
+                "contents": [
+                    {
+                        "parts": [
+                            {
+                                "functionResponse": {
+                                    "name": "f",
+                                    "parts": [{"fileData": {"fileUri": "gs://b/o"}}],
+                                }
+                            }
+                        ]
+                    }
+                ]
+            },
             {"cachedContent": "projects/proj/locations/global/cachedContents/1"},
             {"tools": [{"retrieval": {"vertexAiSearch": {"datastore": "d"}}}]},
+            {"tools": [{"fileSearch": {"fileSearchStoreNames": ["stores/1"]}}]},
+            {"tools": [{"googleSearch": {}, "file_search": {}}]},
+            {"modelArmorConfig": {"promptTemplateName": "projects/p/templates/t"}},
+            {"labels": {"team": "other"}},
         ],
         ids=[
             "file-uri",
             "file-uri-snake-case",
             "another-spelling",
             "web-uri",
+            "in-the-system-instruction",
+            "in-a-tools-result",
             "cached-content",
             "retrieval",
+            "file-search",
+            "a-second-tool-beside-an-allowed-one",
+            "a-project-template",
+            "a-field-it-does-not-know",
         ],
     )
     async def test_refuses_a_request_that_names_something_in_the_project(
         self, upstream: str, request_body: dict[str, object]
     ):
-        """Vertex AI would read it with the forwarder's credentials and hand
-        the agent what it says."""
+        """Google would read it with the forwarder's credentials and hand the
+        agent what it says. Fields and tools the forwarder does not know are
+        refused with them."""
         status, _ = await self._send(upstream, json.dumps(request_body).encode())
 
         assert status == 403
 
     @pytest.mark.asyncio
+    async def test_passes_on_a_tool_whose_own_data_uses_those_names(
+        self, upstream: str
+    ):
+        """A tool's parameters, a call's arguments and a tool's result are the
+        task's data: a parameter named ``retrieval`` names nothing in the
+        project."""
+        request_body = {
+            "tools": [
+                {
+                    "functionDeclarations": [
+                        {
+                            "name": "search",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    "retrieval": {"type": "string"},
+                                    "file_uri": {"type": "string"},
+                                },
+                            },
+                        }
+                    ]
+                }
+            ],
+            "contents": [
+                {
+                    "role": "model",
+                    "parts": [
+                        {
+                            "functionCall": {
+                                "name": "search",
+                                "args": {"fileUri": "notes.txt", "fileData": {}},
+                            }
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "parts": [
+                        {
+                            "functionResponse": {
+                                "name": "search",
+                                "response": {"cached_content": "yes", "tools": []},
+                            }
+                        }
+                    ],
+                },
+            ],
+            "toolConfig": {"retrievalConfig": {"languageCode": "en"}},
+        }
+
+        status, sent = await self._send(upstream, json.dumps(request_body).encode())
+
+        assert status == 201
+        assert json.loads(sent["body"]) == request_body
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("body", "content_type"),
         [
-            (b'{"cachedContent": "c", "cachedContent": null}', "application/json"),
-            (b'{"a": {"fileData": {"fileUri": "gs://b/o"}, "fileData": {}}}', None),
+            (b'{"contents": [], "contents": []}', "application/json"),
+            (b'{"contents": [{"parts": [], "parts": []}]}', None),
             # Fields by position: no keys to check.
             (b'[[null, ["text/plain", "gs://b/o"]]]', "application/json+protobuf"),
             (b"not json", "application/json"),
+            # Not JSON, and written out again as it came.
+            (b'{"generationConfig": {"temperature": NaN}}', "application/json"),
+            (b'{"contents":' + b"[" * 100_000 + b"]" * 100_000 + b"}", None),
         ],
-        ids=["key-twice", "nested-key-twice", "positional", "not-json"],
+        ids=[
+            "key-twice",
+            "nested-key-twice",
+            "positional",
+            "not-json",
+            "not-a-number",
+            "nested-too-deep",
+        ],
     )
     async def test_refuses_a_body_it_cannot_check_as_the_upstream_would_read_it(
         self, upstream: str, body: bytes, content_type: str | None
@@ -769,6 +930,32 @@ class TestVertexForwarder:
         assert status == 201
         assert sent["body"] == '{"contents": []}'
         assert "content-encoding" not in sent["headers"]
+
+    @pytest.mark.asyncio
+    async def test_reads_a_deflate_body_with_no_zlib_header(self, upstream: str):
+        raw = zlib.compressobj(wbits=-15)
+        body = raw.compress(b'{"contents": []}') + raw.flush()
+
+        status, sent = await self._send(
+            upstream, body, headers={"Content-Encoding": "deflate"}
+        )
+
+        assert status == 201
+        assert sent["body"] == '{"contents": []}'
+
+    @pytest.mark.asyncio
+    async def test_refuses_a_small_body_that_expands_past_what_the_api_takes(
+        self, upstream: str
+    ):
+        """It is read whole in the harness's own process."""
+        body = gzip.compress(b'{"contents": "' + b"a" * (80 * 1024 * 1024) + b'"}')
+        assert len(body) < 1024 * 1024
+
+        status, _ = await self._send(
+            upstream, body, headers={"Content-Encoding": "gzip"}
+        )
+
+        assert status == 403
 
     @pytest.mark.asyncio
     async def test_refuses_a_body_in_an_encoding_it_cannot_read(self, upstream: str):
