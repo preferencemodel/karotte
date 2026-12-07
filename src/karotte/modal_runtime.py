@@ -3,12 +3,9 @@
 
 import asyncio
 import contextlib
-import getpass
 import hashlib
 import importlib.util
-import ipaddress
 import os
-import socket
 import subprocess
 import sys
 import tarfile
@@ -18,23 +15,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, final
-from urllib.parse import urlsplit
 
+import typer
 import websockets
 from loguru import logger
 from websockets.asyncio.server import ServerConnection, serve
 
-from karotte.confinement import (
-    DISK_BUDGET_ENV_VAR,
-    SANDBOX_ENV_VAR,
-    SANDBOX_MEMORY_ENV_VAR,
-    VM_LAUNCHER_ENV_VAR,
-    Sandbox,
-)
-from karotte.firecracker.drives import copy_plain
-from karotte.forwarded_env import sandbox_env
+from karotte.abort import abort
 from karotte.hardware import vm_size
 from karotte.load_tasks import load_task
+from karotte.runtime import Launch, RunStartError, RuntimeBackend
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.staged_mounts import (
     STAGED_MOUNTS_DIR,
@@ -42,6 +32,15 @@ from karotte.staged_mounts import (
     StagedMount,
     apply_copy_back,
     encode,
+)
+from karotte.vm_host import (
+    dockerignore_lines,
+    extract_plain,
+    guest_env,
+    owner,
+    plain_member,
+    proxy_problem,
+    unsupported_flag_problems,
 )
 
 APP_NAME = "karotte"
@@ -68,7 +67,12 @@ NOCAPS_STEP = (
 INSTALL_HINT = "Install the Modal client with `uv add 'karotte[modal]'`, then log in with `modal token new`."
 
 
-class ModalError(Exception):
+UNSUPPORTED_FLAGS = frozenset(
+    {"--plugin-path", "--dev", "--keep-containers", "--prepare-only"}
+)
+
+
+class ModalError(RunStartError):
     pass
 
 
@@ -147,14 +151,6 @@ def _remove_step(destination: str, files: list[Path]) -> str:
     return f"RUN rm -f {targets}"
 
 
-def _dockerignore_lines(context: Path) -> list[str]:
-    for name in ("Containerfile.dockerignore", ".dockerignore"):
-        path = context / name
-        if path.is_file():
-            return path.read_text().splitlines()
-    return []
-
-
 def _containerfile_cache(context: Path) -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     name = hashlib.sha256(str(context).encode()).hexdigest()[:12]
@@ -169,7 +165,7 @@ def modal_image(build_context: str) -> Any:
     """The environment's image; Modal caches its layers, so declaring it again is cheap once built."""
     modal = _modal()
     context = Path(build_context).absolute()
-    lines = _dockerignore_lines(context)
+    lines = dockerignore_lines(context)
     dockerignore: Callable[[Path], bool] = (
         modal.FilePatternMatcher(*lines) if lines else _nothing_ignored
     )
@@ -200,21 +196,6 @@ def build_image(build_context: str) -> None:
         modal_image(build_context).build(app)
 
 
-def _resolve(host: str) -> list[str]:
-    return [str(info[4][0]) for info in socket.getaddrinfo(host, None)]
-
-
-def _proxy_problem(proxy_url: str) -> str | None:
-    host = urlsplit(proxy_url).hostname or ""
-    try:
-        addresses = _resolve(host)
-    except OSError as e:
-        return f"Cannot resolve the proxy {host}: {e}"
-    if all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addresses):
-        return None
-    return f"The proxy {proxy_url} isn't on a public address, so a Modal sandbox can't reach it. Pass a public --proxy, or --no-proxy."
-
-
 def modal_problems(
     *,
     required_hardware: str | None,
@@ -232,15 +213,15 @@ def modal_problems(
         _ = vm_size(required_hardware)
     except ValueError as e:
         problems.append(str(e))
-    for flag, used in (
-        ("--plugin-path", plugin_paths),
-        ("--dev", dev),
-        ("--keep-containers", keep_containers),
-        ("--prepare-only", prepare_only),
-    ):
-        if used:
-            problems.append(f"The modal runtime doesn't support {flag} yet.")
-    if proxy_url and (problem := _proxy_problem(proxy_url)):
+    problems += unsupported_flag_problems(
+        "modal",
+        UNSUPPORTED_FLAGS,
+        plugin_path=plugin_paths,
+        dev=dev,
+        keep_containers=keep_containers,
+        prepare_only=prepare_only,
+    )
+    if proxy_url and (problem := proxy_problem(proxy_url, "a Modal sandbox")):
         problems.append(problem)
     return problems
 
@@ -329,26 +310,6 @@ async def _forward_both_ways(a: Any, b: Any) -> None:
         task.cancel()
 
 
-def _owner() -> str:
-    return f"{getpass.getuser()}@{socket.gethostname()}"
-
-
-def guest_env(
-    *, sandbox_memory_bytes: int, disk_bytes: int | None, proxy_url: str | None
-) -> dict[str, str]:
-    env = {
-        SANDBOX_ENV_VAR: Sandbox.VM.value,
-        VM_LAUNCHER_ENV_VAR: "modal",
-        SANDBOX_MEMORY_ENV_VAR: str(sandbox_memory_bytes),
-    }
-    if disk_bytes is not None:
-        env[DISK_BUDGET_ENV_VAR] = str(disk_bytes)
-    if proxy_url:
-        env["ANTHROPIC_BASE_URL"] = proxy_url
-        env["KAROTTE_PROXY_URL"] = proxy_url
-    return {**env, **sandbox_env()}
-
-
 def run_modal(
     run_config: EvaluationRunConfig,
     *,
@@ -393,7 +354,7 @@ def run_modal(
             memory=size.vm_memory_bytes >> 20,
             timeout=TIMEOUT_SECONDS,
             idle_timeout=IDLE_TIMEOUT_SECONDS,
-            tags={RUN_ID_TAG: run_config.run_id, OWNER_TAG: _owner()},
+            tags={RUN_ID_TAG: run_config.run_id, OWNER_TAG: owner()},
         )
         logger.info(
             f"Started Modal sandbox karotte_run_{run_config.run_id}: {size.cpus} CPUs, {size.vm_memory_bytes >> 20} MiB"
@@ -410,6 +371,7 @@ def run_modal(
         relay.connect_to(token.url, token.token)
 
         env = guest_env(
+            "modal",
             sandbox_memory_bytes=size.sandbox_memory_bytes,
             disk_bytes=size.disk_bytes,
             proxy_url=proxy_url,
@@ -521,7 +483,7 @@ def _bring_back(sandbox: Any, upload: _Upload, index: int, packed: list[Path]) -
             sandbox.filesystem.copy_to_local(remote, local / "back.tar")
             _require_whole(local / "back.tar")
             with tarfile.open(local / "back.tar") as archive:
-                archive.extractall(local / "back", filter=_plain_member)
+                archive.extractall(local / "back", filter=plain_member)
             skipped = apply_copy_back(local / "back", upload.source, packed)
     except Exception as e:  # noqa: BLE001 - one mount mustn't cost the others or /out
         logger.warning(f"Could not copy mount {upload.target} back: {e}")
@@ -545,28 +507,6 @@ def _require_whole(archive: Path) -> None:
     raise ModalError("the archive is cut short")
 
 
-def _plain_member(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
-    """Regular files, hard links to them, and directories."""
-    if not (member.isfile() or member.isdir() or member.islnk()):
-        return None
-    safe = tarfile.data_filter(member, dest)
-    if safe.isdir():
-        return safe
-    # data_filter drops mode bits that copy-back writes onto the host's file;
-    # copy-back still has to read ours.
-    return safe.replace(mode=member.mode & 0o777 | 0o400, deep=False)
-
-
-def _file_or_dir(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo | None:
-    """Regular files and directories; drops members that would land outside ``dest``."""
-    if member.islnk():
-        return None
-    try:
-        return _plain_member(member, dest)
-    except tarfile.FilterError:
-        return None
-
-
 def _stream(lines: Any, out: IO[str]) -> None:
     for line in lines:
         out.write(line)
@@ -581,15 +521,12 @@ def _copy_out(sandbox: Any, dest: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="karotte-modal-out-") as tmp:
         local_tar = Path(tmp) / "out.tar"
         sandbox.filesystem.copy_to_local(OUT_TAR, local_tar)
-        extracted = Path(tmp) / "out"
-        with tarfile.open(local_tar) as archive:
-            archive.extractall(extracted, filter=_file_or_dir)
-        copy_plain(extracted, dest)
+        extract_plain(local_tar, dest)
 
 
 def _our_sandboxes(modal: Any) -> list[Any]:
     app = modal.App.lookup(APP_NAME, create_if_missing=True)
-    return list(modal.Sandbox.list(app_id=app.app_id, tags={OWNER_TAG: _owner()}))
+    return list(modal.Sandbox.list(app_id=app.app_id, tags={OWNER_TAG: owner()}))
 
 
 def stop_sandboxes(run_ids: Sequence[str]) -> None:
@@ -606,6 +543,75 @@ def clean_up_sandboxes(prefix: str) -> None:
     for sandbox in _our_sandboxes(modal):
         if sandbox.get_tags().get(RUN_ID_TAG, "").startswith(prefix):
             sandbox.terminate()
+
+
+class ModalBackend(RuntimeBackend):
+    @property
+    def engine(self) -> None:
+        return None
+
+    def missing(self) -> str | None:
+        if modal_installed():
+            return None
+        return f"The modal runtime needs the Modal client. {INSTALL_HINT}"
+
+    def build_command(
+        self,
+        build_context: str,
+        tag: str,
+        cache_from: Sequence[str],
+        cache_to: Sequence[str],
+        build_secrets: Sequence[str],
+    ) -> list[str]:
+        if build_secrets:
+            raise typer.BadParameter(
+                "The modal runtime doesn't take build secrets yet.",
+                param_hint="--build-secret",
+            )
+        if cache_from or cache_to:
+            logger.warning(
+                "Modal caches image layers itself; ignoring the build cache options"
+            )
+        return [sys.executable, "-m", "karotte.modal_runtime", "build", build_context]
+
+    def preflight(self, launch: Launch) -> None:
+        problems = modal_problems(
+            required_hardware=launch.required_hardware,
+            plugin_paths=bool(launch.plugin_mounts),
+            dev=launch.dev,
+            keep_containers=launch.keep_containers,
+            prepare_only=launch.prepare_only,
+            proxy_url=launch.proxy_url,
+        )
+        if problems:
+            abort("\n".join(problems))
+
+    def run(
+        self,
+        run_config: EvaluationRunConfig,
+        *,
+        dev: bool,
+        log_file: Path | None,
+        keep_container: bool,
+        build_context: str,
+        mounts: list[str] | None,
+        proxy_url: str | None,
+        prepare_only: bool,
+        parallel_runs: int,
+    ) -> None:
+        run_modal(
+            run_config,
+            log_file=log_file,
+            build_context=build_context,
+            mounts=mounts,
+            proxy_url=proxy_url,
+        )
+
+    def stop(self, run_ids: list[str]) -> None:
+        stop_sandboxes(run_ids)
+
+    def clean_up(self, prefix: str) -> None:
+        clean_up_sandboxes(prefix)
 
 
 def _main(args: list[str]) -> None:

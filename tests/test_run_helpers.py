@@ -15,6 +15,7 @@ from karotte.cli.run import (
     _expand_mount_file_references,  # pyright: ignore[reportPrivateUsage]
     _validate_mount_specs,  # pyright: ignore[reportPrivateUsage]
 )
+from karotte.engine_runtime import validate_gvisor_runtime
 from karotte.forwarded_env import EXIT_ON_RUN_ERROR_ENV_VAR
 from karotte.plugin_path import PLUGIN_MOUNT_ROOT, PLUGIN_PATH_ENV
 from karotte.providers import SERVICE_TIER_ENV
@@ -29,7 +30,6 @@ from karotte.run_helpers import (
     parse_config,
     run_containerized,
     run_non_containerized,
-    validate_gvisor_runtime,
 )
 from karotte.runtime import Runtime
 from karotte.schemas import RunStatus
@@ -1034,7 +1034,7 @@ class TestRunContainerizedPluginArgs:
         def capture_run(cmd: list[str], **_: Any) -> None:
             captured.extend(cmd)
 
-        with patch("karotte.run_helpers.subprocess.run", side_effect=capture_run):
+        with patch("karotte.engine_runtime.subprocess.run", side_effect=capture_run):
             run_containerized(sample_config, runtime=runtime, dev=False)
         return captured
 
@@ -1081,7 +1081,7 @@ class TestCleanUpOldContainers:
 
     def test_lists_containers_with_shared_run_id_prefix(self):
         """Should query for containers matching this invocation's run-id prefix."""
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = ""
             mock_run.return_value.returncode = 0
 
@@ -1098,7 +1098,7 @@ class TestCleanUpOldContainers:
         assert "-q" in cmd
 
     def test_nerdctl_lists_and_removes_with_nerdctl(self):
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = "abc123"
             mock_run.return_value.returncode = 0
 
@@ -1111,7 +1111,7 @@ class TestCleanUpOldContainers:
 
     def test_ci_lists_and_removes_with_sudo(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("CI", "true")
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = "abc123"
             mock_run.return_value.returncode = 0
 
@@ -1124,7 +1124,7 @@ class TestCleanUpOldContainers:
 
     def test_stops_and_removes_found_containers(self):
         """Should remove all found containers in a single rm call."""
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             # First call (ps) returns container IDs
             mock_run.return_value.stdout = "abc123\ndef456"
             mock_run.return_value.returncode = 0
@@ -1145,7 +1145,7 @@ class TestCleanUpOldContainers:
 
     def test_handles_empty_container_list(self):
         """Should not call rm when no containers exist."""
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = ""
             mock_run.return_value.returncode = 0
 
@@ -1156,7 +1156,7 @@ class TestCleanUpOldContainers:
 
     def test_works_with_docker_runtime(self):
         """Should use docker command when runtime is docker."""
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = "container1"
             mock_run.return_value.returncode = 0
 
@@ -1171,7 +1171,7 @@ class TestCleanUpOldContainers:
     def test_logs_warning_when_ps_command_fails(self):
         """Should log warning and return early when ps command fails."""
         with (
-            patch("karotte.run_helpers.subprocess.run") as mock_run,
+            patch("karotte.engine_runtime.subprocess.run") as mock_run,
             patch("loguru.logger.warning") as mock_warning,
         ):
             mock_run.return_value.stdout = ""
@@ -1188,7 +1188,7 @@ class TestCleanUpOldContainers:
     def test_logs_warning_when_rm_command_fails(self):
         """Should log warning when rm command fails."""
         with (
-            patch("karotte.run_helpers.subprocess.run") as mock_run,
+            patch("karotte.engine_runtime.subprocess.run") as mock_run,
             patch("loguru.logger.warning") as mock_warning,
         ):
             # First call (ps) succeeds, second call (rm) fails
@@ -1206,7 +1206,7 @@ class TestCleanUpOldContainers:
     def test_handles_ps_failure_with_empty_stderr(self):
         """Should show 'unknown error' when ps fails with empty stderr."""
         with (
-            patch("karotte.run_helpers.subprocess.run") as mock_run,
+            patch("karotte.engine_runtime.subprocess.run") as mock_run,
             patch("loguru.logger.warning") as mock_warning,
         ):
             mock_run.return_value.stdout = ""
@@ -1232,7 +1232,7 @@ class TestRunContainerizedKeepContainer:
             captured_command.extend(cmd)
 
         with (
-            patch("karotte.run_helpers.subprocess.run", side_effect=capture_run),
+            patch("karotte.engine_runtime.subprocess.run", side_effect=capture_run),
         ):
             run_containerized(
                 sample_config, runtime="podman", dev=False, keep_container=True
@@ -1251,7 +1251,7 @@ class TestRunContainerizedKeepContainer:
             captured_command.extend(cmd)
 
         with (
-            patch("karotte.run_helpers.subprocess.run", side_effect=capture_run),
+            patch("karotte.engine_runtime.subprocess.run", side_effect=capture_run),
         ):
             run_containerized(
                 sample_config, runtime="podman", dev=False, keep_container=False
@@ -1312,7 +1312,7 @@ class TestBuildContextPassThrough:
             captured_commands.append(cmd)
 
         with (
-            patch("karotte.run_helpers.subprocess.run", side_effect=capture_run),
+            patch("karotte.engine_runtime.subprocess.run", side_effect=capture_run),
             patch("karotte.cli.run.clean_up_old_containers"),
         ):
             _run_without_ui(
@@ -1342,7 +1342,7 @@ class TestBuildContextPassThrough:
             captured_commands.append(cmd)
 
         with (
-            patch("karotte.run_helpers.subprocess.run", side_effect=capture_run),
+            patch("karotte.engine_runtime.subprocess.run", side_effect=capture_run),
             patch("karotte.cli.run.clean_up_old_containers"),
             patch("karotte.cli.run.build_container"),
         ):
@@ -1761,7 +1761,7 @@ class TestDockerGvisorCleanUp:
     """Tests for clean_up_old_containers with docker:gvisor runtime."""
 
     def test_uses_docker_engine_for_ps(self):
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = ""
             mock_run.return_value.returncode = 0
 
@@ -1771,7 +1771,7 @@ class TestDockerGvisorCleanUp:
         assert cmd[0] == "docker"
 
     def test_uses_docker_engine_for_rm(self):
-        with patch("karotte.run_helpers.subprocess.run") as mock_run:
+        with patch("karotte.engine_runtime.subprocess.run") as mock_run:
             mock_run.return_value.stdout = "container1"
             mock_run.return_value.returncode = 0
 
@@ -2511,8 +2511,8 @@ class TestOutputDirOwnerOnHost:
             update={"transcript_file": str(tmp_path / "out" / "transcript.json")}
         )
         with (
-            patch("karotte.run_helpers.load_task", return_value=MagicMock()),
-            patch("karotte.run_helpers.os.chown", record),
+            patch("karotte.engine_runtime.load_task", return_value=MagicMock()),
+            patch("karotte.engine_runtime.os.chown", record),
         ):
             get_container_run_command(config, "docker", dev=False, keep_container=False)
         return calls
@@ -2523,7 +2523,7 @@ class TestOutputDirOwnerOnHost:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ):
-        monkeypatch.setattr("karotte.run_helpers.os.geteuid", lambda: 0)
+        monkeypatch.setattr("karotte.engine_runtime.os.geteuid", lambda: 0)
         monkeypatch.setenv("SUDO_UID", "1234")
         monkeypatch.setenv("SUDO_GID", "5678")
 

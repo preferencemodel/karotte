@@ -3,33 +3,26 @@
 import os
 import shlex
 import subprocess
-import sys
 from collections.abc import Sequence
 from shutil import which
 from typing import Never
 
 import typer
-from loguru import logger
 
-from karotte.runtime import Runtime, get_engine, image_name
+from karotte.abort import abort
+from karotte.runtime import Engine, Runtime, image_name, runtime_backend
 
 
 def require_runtime(runtime: Runtime) -> None:
-    """Exit with a one-line error if the runtime's binary isn't on PATH."""
-    if runtime == "modal":
-        from karotte.modal_runtime import INSTALL_HINT, modal_installed
-
-        if not modal_installed():
-            _exit_with_error(
-                f"The modal runtime needs the Modal client. {INSTALL_HINT}"
-            )
-        return
-    engine = get_engine(runtime)
-    if which(engine) is None:
-        alternative = "docker" if engine != "docker" else "podman"
+    """Exit with a one-line error if this machine lacks the runtime's client."""
+    backend = runtime_backend(runtime)
+    if backend.engine is not None and which(backend.engine) is None:
+        alternative = "docker" if backend.engine != "docker" else "podman"
         _exit_with_error(
-            f"{engine} not found. Install it or pass --runtime {alternative}."
+            f"{backend.engine} not found. Install it or pass --runtime {alternative}."
         )
+    if (problem := backend.missing()) is not None:
+        _exit_with_error(problem)
 
 
 def require_builder(runtime: Runtime) -> None:
@@ -38,9 +31,7 @@ def require_builder(runtime: Runtime) -> None:
     docker needs buildx for `RUN --mount`; nerdctl builds through BuildKit's
     `buildctl`.
     """
-    if runtime == "modal":
-        return
-    engine = get_engine(runtime)
+    engine = runtime_backend(runtime).engine
     if engine == "docker" and not _buildx_available():
         _exit_with_error(
             "docker buildx not found, and building the image needs it. "
@@ -85,7 +76,7 @@ def build_container(
                 error_msg += f"Stdout: {build_result.stdout}\n"
             if build_result.stderr:
                 error_msg += f"Stderr: {build_result.stderr}\n"
-        _print_and_abort(error_msg)
+        abort(error_msg)
 
     typer.secho("Environment container image built successfully.", fg=typer.colors.BLUE)
 
@@ -103,61 +94,47 @@ def get_container_build_command(
     Each ``build_secrets`` entry is ``name=path``, mounted in the build as
     ``/run/secrets/<name>``.
     """
-    if runtime == "modal":
-        if build_secrets:
-            raise typer.BadParameter(
-                "The modal runtime doesn't take build secrets yet.",
-                param_hint="--build-secret",
-            )
-        if cache_from or cache_to:
-            logger.warning(
-                "Modal caches image layers itself; ignoring the build cache options"
-            )
-        return [sys.executable, "-m", "karotte.modal_runtime", "build", build_context]
+    return runtime_backend(runtime).build_command(
+        build_context,
+        tag or image_name(),
+        cache_from or [],
+        cache_to or [],
+        build_secrets,
+    )
 
-    secret_flags = [_secret_flag(s) for s in build_secrets]
-    tag = tag or image_name()
 
-    engine = get_engine(runtime)
-
-    if engine == "container":
-        from karotte.apple_container import check_build_context
-
-        check_build_context(build_context)
-        if cache_from or cache_to:
-            logger.warning(
-                "Apple `container` build has no build cache options; ignoring them"
-            )
-        return [
-            "container",
-            "build",
-            *secret_flags,
-            "--file",
-            "Containerfile",
-            "--tag",
-            tag,
-            build_context,
-        ]
-
+def engine_build_command(
+    engine: Engine,
+    build_context: str,
+    tag: str,
+    cache_from: Sequence[str],
+    cache_to: Sequence[str],
+    build_secrets: Sequence[str],
+) -> list[str]:
+    secrets = secret_flags(build_secrets)
     command: list[str] = []
 
     # CI runners need sudo for the container runtime.
     if os.environ.get("CI"):
         command.append("sudo")
 
-    command.extend([engine, "build", *secret_flags])
+    command.extend([engine, "build", *secrets])
 
     if engine in ("docker", "nerdctl"):
         # docker and nerdctl default to `Dockerfile`
         command.extend(["--file", "Containerfile"])
 
-    for source in cache_from or []:
+    for source in cache_from:
         command.extend(["--cache-from", source])
-    for dest in cache_to or []:
+    for dest in cache_to:
         command.extend(["--cache-to", dest])
 
     command.extend(["--tag", tag, build_context])
     return command
+
+
+def secret_flags(build_secrets: Sequence[str]) -> list[str]:
+    return [_secret_flag(s) for s in build_secrets]
 
 
 def _secret_flag(spec: str) -> str:
@@ -193,14 +170,3 @@ def _succeeds(command: list[str]) -> bool:
 def _exit_with_error(message: str) -> Never:
     typer.secho(message, fg=typer.colors.RED, err=True)
     raise typer.Exit(1)
-
-
-def _print_and_abort(message: str) -> None:
-    typer.secho(
-        message,
-        fg=typer.colors.RED,
-        err=True,
-    )
-    e = typer.Abort()
-    e.add_note(message)
-    raise e

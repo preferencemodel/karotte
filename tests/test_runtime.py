@@ -1,10 +1,15 @@
+import subprocess
 import sys
 from pathlib import Path
+from typing import get_args
 
 import pytest
 
 from karotte import hardware
 from karotte.hardware import HardwareLimits, default_runtime
+from karotte.runtime import RunStartError, Runtime, RuntimeBackend, runtime_backend
+from karotte.schemas.evaluation_run_config import EvaluationRunConfig
+from karotte.vm_host import unsupported_flag_problems
 from tests.conftest import register_hardware_plugins
 
 
@@ -76,3 +81,58 @@ def test_firecracker_needs_kvm(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     assert not hardware._linux_runs_firecracker()  # pyright: ignore[reportPrivateUsage]
     (tmp_path / "kvm").touch()
     assert hardware._linux_runs_firecracker()  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("runtime", get_args(Runtime))
+def test_every_runtime_has_a_backend(runtime: Runtime) -> None:
+    backend = runtime_backend(runtime)
+
+    assert isinstance(backend, RuntimeBackend)
+    assert backend.runtime == runtime
+
+
+def test_a_local_runtime_does_not_import_the_optional_clients() -> None:
+    code = (
+        "import sys; from karotte.runtime import runtime_backend;"
+        + " runtime_backend('docker'); runtime_backend('firecracker');"
+        + " print(sorted(m for m in ('modal', 'karotte.modal_runtime') if m in sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+
+    assert result.stdout.strip() == "[]"
+
+
+def test_vm_launch_errors_share_one_base() -> None:
+    from karotte.firecracker import FirecrackerError
+    from karotte.modal_runtime import ModalError
+
+    assert issubclass(FirecrackerError, RunStartError)
+    assert issubclass(ModalError, RunStartError)
+
+
+def test_unsupported_flags_are_named_in_a_fixed_order() -> None:
+    problems = unsupported_flag_problems(
+        "x",
+        {"--mount", "--prepare-only", "--dev"},
+        mount=True,
+        dev=True,
+        keep_containers=True,
+        prepare_only=True,
+    )
+
+    assert problems == [
+        "The x runtime doesn't support --mount yet.",
+        "The x runtime doesn't support --dev yet.",
+        "The x runtime doesn't support --prepare-only yet.",
+    ]
+
+
+@pytest.mark.parametrize("runtime", ["firecracker", "modal"])
+def test_a_vm_runtime_has_no_container_command(runtime: Runtime) -> None:
+    from karotte.run_helpers import get_container_run_command
+
+    config = EvaluationRunConfig(run_id="r", task_id="t", model="m", model_api_key="k")
+    with pytest.raises(ValueError, match=runtime):
+        get_container_run_command(config, runtime, dev=False, keep_container=False)

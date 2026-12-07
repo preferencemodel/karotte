@@ -5,11 +5,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Never
 
-import typer
 from loguru import logger
 
+from karotte.abort import abort
 from karotte.firecracker import network
 from karotte.firecracker.artifacts import (
     SUPPORTED_ARCHES,
@@ -166,14 +165,9 @@ def validate_firecracker_runtime(
     """Abort with instructions unless a Firecracker run can start here."""
     problems = firecracker_problems(required_hardware, mounts)
     if problems:
-        _print_and_abort(
+        abort(
             "Cannot use the firecracker runtime:\n  - "
             + "\n  - ".join(problems)
             + "\nFix the above, or run in a container instead with --runtime docker (or podman)."
         )
     logger.info("Firecracker runtime checks passed")
-
-
-def _print_and_abort(message: str) -> Never:
-    typer.secho(message, fg=typer.colors.RED, err=True)
-    raise typer.Abort()

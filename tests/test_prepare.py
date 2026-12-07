@@ -284,12 +284,12 @@ def test_run_containerized_tolerates_nonzero_exit_when_prepare_only(
     def _capture(_cmd: list[str], **kwargs: Any) -> None:
         captured.update(kwargs)
 
-    with patch("karotte.run_helpers.subprocess.run", side_effect=_capture):
+    with patch("karotte.runtime.subprocess.run", side_effect=_capture):
         run_containerized(sample_config, runtime="podman", dev=False, prepare_only=True)
     assert captured["check"] is False
 
     captured.clear()
-    with patch("karotte.run_helpers.subprocess.run", side_effect=_capture):
+    with patch("karotte.runtime.subprocess.run", side_effect=_capture):
         run_containerized(sample_config, runtime="podman", dev=False)
     assert captured["check"] is True
 

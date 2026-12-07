@@ -6,6 +6,7 @@ from loguru import logger
 from karotte import Runtime
 from karotte.build import build_container, require_builder, require_runtime
 from karotte.hardware import default_hardware, default_runtime
+from karotte.runtime import runtime_backend
 
 
 def _default_build_runtime() -> Runtime:
@@ -88,10 +89,7 @@ def build(
         logger.info(f"Runtime: {runtime} (default; pass --runtime to change)")
     require_runtime(runtime)
     require_builder(runtime)
-    if runtime == "apple-container":
-        from karotte.apple_container import validate_container_runtime
-
-        validate_container_runtime()
+    runtime_backend(runtime).build_preflight()
     build_container(
         runtime,
         build_context,
