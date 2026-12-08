@@ -135,6 +135,10 @@ class TestExtraAllowedOpenAIParams:
                 "fireworks_ai/accounts/fireworks/models/qwen3p8-max",
                 ("reasoning_effort",),
             ),
+            (
+                "fireworks_ai/accounts/fireworks/models/qwen4-max",
+                ("reasoning_effort",),
+            ),
             ("together_ai/moonshotai/Kimi-K3", ("reasoning_effort",)),
             ("together_ai/moonshotai/Kimi-K3.1-Pro", ("reasoning_effort",)),
             ("together_ai/zai-org/GLM-5.2", ()),
@@ -172,8 +176,9 @@ class TestMaxOutputTokens:
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", 128000),
             ("together_ai/zai-org/GLM-5.3", 64000),
             ("together_ai/moonshotai/Kimi-K3.1-Pro", 64000),
-            # Fireworks documents no output ceiling for it, so it keeps the default.
+            # Fireworks documents no output ceiling for these, so they keep the default.
             ("fireworks_ai/accounts/fireworks/models/glm-5p3-flash", 64000),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", 64000),
             ("together_ai/deepseek-ai/DeepSeek-V4.1-Flash-1017", 393216),
             ("fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017", 393216),
         ],
@@ -287,6 +292,7 @@ class TestReasoningEffort:
             ("fireworks_ai/accounts/fireworks/models/glm-5p3", ("low", "max")),
             ("fireworks_ai/accounts/fireworks/models/glm-5p3-flash", ("low", "max")),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", ("low", "xhigh")),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", ("low", "xhigh")),
             # Kimi K3 takes low, high and max; K2.x answers 400 to the parameter.
             ("together_ai/moonshotai/Kimi-K3", ("low", "max")),
             ("together_ai/moonshotai/Kimi-K3.1-Pro", ("low", "max")),
@@ -374,6 +380,11 @@ class TestReasoningEffort:
                 "fireworks_ai/accounts/fireworks/models/qwen3p8-max",
                 ("low", "medium", "xhigh"),
             ),
+            # Qwen4 has high where Qwen3.8 has medium.
+            (
+                "fireworks_ai/accounts/fireworks/models/qwen4-max",
+                ("low", "high", "xhigh"),
+            ),
             ("together_ai/moonshotai/Kimi-K3", ("low", "high", "max")),
             ("together_ai/moonshotai/Kimi-K3.1-Pro", ("low", "medium", "high", "max")),
             ("together_ai/moonshotai/Kimi-K2.6", ()),
@@ -407,6 +418,8 @@ class TestReasoningEffort:
             ("together_ai/deepseek-ai/DeepSeek-V4-Pro-0813", "min", "high"),
             ("together_ai/zai-org/GLM-5.3", "max", "max"),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", "max", "xhigh"),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", "min", "low"),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", "max", "xhigh"),
             ("together_ai/moonshotai/Kimi-K3", "min", "low"),
             ("together_ai/moonshotai/Kimi-K3", "max", "max"),
             # A provider's own level name passes through untouched.
@@ -433,6 +446,7 @@ class TestToolCallRepairs:
             ),
             ("together_ai/zai-org/GLM-5.3", ()),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", ()),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", ()),
             ("xai/grok-4.7", ("xai",)),
             ("xai/grok-4.6", ("xai",)),
             ("openai/gpt-5.6", ()),
@@ -582,6 +596,7 @@ class TestDisplayNames:
                 "DeepSeek V4.1 Flash 1017",
             ),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", "Qwen3.8 Max"),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", "Qwen4 Max"),
             ("minimax/MiniMax-M2.5", "MiniMax M2.5"),
             ("vertex_ai/gemini-4-neon", "Gemini 4 Neon"),
             ("vertex_ai/gemini-4-hydrogen", "Gemini 4 Hydrogen"),
@@ -676,6 +691,7 @@ class TestReasoningRequest:
             ("xai/grok-4.6", _SUMMARIES_AND_ENCRYPTED_REASONING),
             ("xai/grok-4.3", _SUMMARIES_AND_ENCRYPTED_REASONING),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", {}),
+            ("fireworks_ai/accounts/fireworks/models/qwen4-max", {}),
         ],
     )
     def test_reasoning_request(self, model: str, expected: dict[str, Any]):

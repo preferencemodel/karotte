@@ -187,6 +187,9 @@ _REASONING_EFFORT_MODELS: dict[str, tuple[str, ...]] = {
     "Kimi-K3": ("low", "high", "max"),
     # Qwen3.8's chat template takes only these three.
     "qwen3p8-max": ("low", "medium", "xhigh"),
+    # From Qwen's Qwen4 model card: xhigh, high (the default) and low; off disables
+    # thinking. Fireworks documents no rule of its own for this model.
+    "qwen4-max": ("low", "high", "xhigh"),
 }
 
 # litellm validates effort against its cost map, which lacks the bridge name
@@ -213,6 +216,7 @@ _EXTRA_ALLOWED_OPENAI_PARAMS: dict[str, tuple[str, ...]] = dict.fromkeys(
         "glm-5p3",
         "glm-5p3-flash",
         "qwen3p8-max",
+        "qwen4-max",
         "Kimi-K3.1-Pro",
         "Kimi-K3",
     ),

@@ -296,6 +296,9 @@ def test_fireworks_effort_gets_past_litellms_param_check():
         "fireworks_ai/accounts/fireworks/models/qwen3p8-max", "max"
     ) == {"reasoning_effort": "xhigh"}
     assert _litellm_reasoning_params(
+        "fireworks_ai/accounts/fireworks/models/qwen4-max", "max"
+    ) == {"reasoning_effort": "xhigh"}
+    assert _litellm_reasoning_params(
         "fireworks_ai/accounts/fireworks/models/glm-5p3", "min"
     ) == {"reasoning_effort": "low"}
 

@@ -161,6 +161,12 @@
     "env": {},
     "key_env": null
   },
+  "fireworks_ai/accounts/fireworks/models/qwen4-max": {
+    "provider": "fireworks_ai",
+    "model": "accounts/fireworks/models/qwen4-max",
+    "env": {},
+    "key_env": null
+  },
   "fireworks_ai/accounts/fireworks/models/qwen3p8-max": {
     "provider": "fireworks_ai",
     "model": "accounts/fireworks/models/qwen3p8-max",

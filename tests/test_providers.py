@@ -101,6 +101,7 @@ _GEMINI = spec_for("vertex_ai/gemini-3.1-pro-preview")
 _VERTEX_CLAUDE = spec_for("vertex_ai/claude-sonnet-5")
 _GLM = spec_for("fireworks_ai/accounts/fireworks/models/glm-5p3")
 _QWEN = spec_for("fireworks_ai/accounts/fireworks/models/qwen3p8-max")
+_QWEN4 = spec_for("fireworks_ai/accounts/fireworks/models/qwen4-max")
 _VERTEX_PRIORITY_HEADERS = {
     "X-Vertex-AI-LLM-Request-Type": "shared",
     "X-Vertex-AI-LLM-Shared-Request-Type": "priority",
@@ -240,6 +241,18 @@ class TestServiceTier:
         assert FireworksProvider().apply_service_tier(_QWEN, True, params) is None
         assert params == {}
         assert not FireworksProvider().escalates_on(_QWEN, Mock(status_code=503))
+
+    def test_fireworks_asks_for_priority_on_qwen4_max(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Its Priority is the ordinary +25%, so it is not held to Standard."""
+        _set_mode(monkeypatch, "priority")
+        params: dict[str, Any] = {}
+        assert FireworksProvider().apply_service_tier(_QWEN4, True, params) == (
+            "priority"
+        )
+        assert params == {"extra_body": {"service_tier": "priority"}}
+        assert FireworksProvider().escalates_on(_QWEN4, Mock(status_code=503))
 
     def test_other_providers_leave_the_tier_alone(
         self, monkeypatch: pytest.MonkeyPatch

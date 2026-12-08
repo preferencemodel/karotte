@@ -134,6 +134,11 @@
     "is_special_training_model": false,
     "api_key_required": true
   },
+  "fireworks_ai/accounts/fireworks/models/qwen4-max": {
+    "resolved_agent": "builtin",
+    "is_special_training_model": false,
+    "api_key_required": true
+  },
   "fireworks_ai/accounts/fireworks/models/qwen3p8-max": {
     "resolved_agent": "builtin",
     "is_special_training_model": false,

@@ -889,6 +889,28 @@
       "mapped_by_litellm": {}
     }
   },
+  "fireworks_ai/accounts/fireworks/models/qwen4-max": {
+    "None": {
+      "sent_by_karotte": {},
+      "mapped_by_litellm": {}
+    },
+    "min": {
+      "sent_by_karotte": {
+        "reasoning_effort": "low"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "low"
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "reasoning_effort": "xhigh"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "xhigh"
+      }
+    }
+  },
   "fireworks_ai/accounts/fireworks/models/qwen3p8-max": {
     "None": {
       "sent_by_karotte": {},
