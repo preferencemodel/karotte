@@ -19,6 +19,7 @@ Runtime = Literal[
     "apple-container",
     "firecracker",
     "modal",
+    "boxd",
 ]
 Engine = Literal["podman", "docker", "nerdctl", "container"]
 
@@ -30,6 +31,7 @@ _BACKENDS: dict[Runtime, str] = {
     "apple-container": "karotte.apple_container:AppleContainerBackend",
     "firecracker": "karotte.firecracker.backend:FirecrackerBackend",
     "modal": "karotte.modal_runtime:ModalBackend",
+    "boxd": "karotte.boxd_runtime:BoxdBackend",
 }
 """Each runtime's backend class, imported on first use since each backend module imports this one."""
 
