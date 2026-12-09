@@ -72,7 +72,7 @@ Karotte refuses to start when:
 - a plugin's `Requires-Dist` on `karotte` doesn't match the installed Karotte.
 
 You can pass `--plugin-path` more than once.
-It needs a container, and the `modal` runtime doesn't support it yet.
+It needs a container, and the `modal` and `boxd` runtimes don't support it yet.
 The image must already have the CLI that a plugin's agent runs.
 For an agent that only the folder provides, `karotte run` can't check this before the run starts.
 
