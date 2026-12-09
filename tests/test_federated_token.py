@@ -272,6 +272,17 @@ def test_a_refusal_of_an_older_token_asks_nothing(httpx_mock: HTTPXMock) -> None
     assert len(httpx_mock.get_requests()) == 1
 
 
+def test_a_trailing_slash_on_the_backend_uri_is_ignored(
+    httpx_mock: HTTPXMock,
+) -> None:
+    httpx_mock.add_response(url=URL, json=_token("new", NOW + 3600))
+    federated_token.register(
+        STARTED_WITH, "model", backend_uri=f"{BACKEND}/", run_id="run-1"
+    )
+
+    assert federated_token.current(STARTED_WITH) == "sk-ant-oat01-new"
+
+
 @pytest.mark.parametrize(
     ("value", "backend_uri"),
     [

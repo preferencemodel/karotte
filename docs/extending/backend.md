@@ -7,7 +7,7 @@ To collect runs in one place, set `backend_uri` in the run config (see [Run conf
 "backend_uri": "https://runs.example.com"
 ```
 
-Karotte then streams each run's transcript to the backend, reports the run's state, and uploads artifacts through it.
+Karotte then streams each run's transcript to the backend, reports the run's state, uploads artifacts through it, and can renew short-lived model tokens from it.
 
 ## Endpoints
 
@@ -61,7 +61,7 @@ If an upload fails, Karotte logs the failure, and the run doesn't fail because o
 
 ## Retries
 
-Karotte retries `/api/internal/` requests on connection errors, timeouts and 5xx responses.
+Karotte retries `/api/internal/` requests on connection errors, timeouts and 5xx responses, except `model_token` (see [Model token renewal](#model-token-renewal)).
 It uses exponential backoff and keeps trying for up to 25 minutes per request.
 Each attempt times out after 30 seconds.
 Other error responses aren't retried.
@@ -87,6 +87,36 @@ Karotte still runs the steps and executes the tool calls.
 Karotte treats it as a long poll: after a 404, it calls again right away.
 If no message arrives within 120 minutes, the run fails with a timeout.
 The external agent only works when `backend_uri` is set.
+
+## Model token renewal
+
+If the run config's `model_api_key` or `rubric_judge_api_key` is a short-lived token starting with `sk-ant-oat`, it can expire before a long run ends.
+Karotte then asks the backend for a new one.
+This endpoint is optional: without it, the run keeps the token it started with.
+
+| Request                         | Purpose                                                                |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `GET /api/internal/model_token` | Takes `run_id` and `purpose` (`model` or `judge`) as query parameters. |
+
+The response is:
+
+```json
+{
+    "token": "sk-ant-oat...",
+    "expires_at": 1800000000
+}
+```
+
+`expires_at` is in Unix seconds and must be in the future, but no more than two days ahead.
+
+Karotte asks when it first uses the token, again 10 minutes before `expires_at`, and right away when the provider refuses the token.
+A judge that uses the run's own key is renewed with `purpose=model`.
+
+A 404 means there's nothing to renew, and Karotte asks again after 10 minutes.
+It does the same when there's no backend token file: unlike the other endpoints, this one is never called without `Authorization`.
+On any other error or a malformed response, Karotte keeps the current token and asks again after 60 seconds.
+A failed renewal never fails the run.
+Each request times out after 30 seconds.
 
 ## Event schema
 

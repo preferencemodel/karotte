@@ -1,10 +1,10 @@
-"""Async HTTP client for the run backend's `/api/internal/` endpoints."""
+"""The run backend's endpoint paths, and an async client for the `/api/internal/` ones."""
 
 import functools
 import os
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import anyio
 import httpx
@@ -19,6 +19,19 @@ from tenacity import (
 from karotte.schemas.transcript import MessageAddedEvent
 
 DEFAULT_TOKEN_PATH = Path("/var/run/secrets/service-account-token")
+
+CREATE_TRANSCRIPT_PATH: Final = "/api/internal/create_transcript"
+TRANSCRIPT_LENGTH_PATH: Final = "/api/internal/transcript_length"
+APPEND_TRANSCRIPT_PATH: Final = "/api/internal/append_transcript"
+UPDATE_RUN_STATE_PATH: Final = "/api/internal/update_run_state"
+GET_MESSAGE_PATH: Final = "/api/internal/get_message"
+DELETE_MESSAGE_PATH: Final = "/api/internal/delete_message"
+MODEL_TOKEN_PATH: Final = "/api/internal/model_token"
+PRESIGN_PATH: Final = "/api/artifacts/presign"
+
+
+def backend_url(backend_uri: str, path: str) -> str:
+    return backend_uri.rstrip("/") + path
 
 
 def read_token() -> str | None:
@@ -43,7 +56,7 @@ _RETRY_BUDGET_SECONDS = 25 * 60
 _RETRY_BACKOFF_MAX_SECONDS = 10
 
 
-def _is_retryable(exc: BaseException) -> bool:
+def is_retryable(exc: BaseException) -> bool:
     """Return True for connection errors, timeouts, and 5XX responses."""
     if isinstance(exc, httpx.TransportError):
         return True
@@ -67,7 +80,7 @@ def _with_retries(
     @functools.wraps(func)
     async def wrapper(*args: Any, **kwargs: Any) -> Any:
         retrying = AsyncRetrying(
-            retry=retry_if_exception(_is_retryable),
+            retry=retry_if_exception(is_retryable),
             stop=stop_after_delay(_RETRY_BUDGET_SECONDS),
             wait=wait_exponential(multiplier=1, max=_RETRY_BACKOFF_MAX_SECONDS),
             reraise=True,
@@ -90,14 +103,11 @@ class BackendClient:
     _client: httpx.AsyncClient
 
     def __init__(self, base_url: str) -> None:
-        self._base_url = base_url.rstrip("/")
+        self._base_url = base_url
         self._client = self._build_client()
 
     def _build_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
-            base_url=self._base_url,
-            timeout=httpx.Timeout(5.0, read=15.0),
-        )
+        return httpx.AsyncClient(timeout=httpx.Timeout(5.0, read=15.0))
 
     async def _reset_on_transport_error(self, exc: BaseException) -> None:
         """Drop the connection pool after a transport error before retrying.
@@ -132,7 +142,9 @@ class BackendClient:
         self._refresh_auth()
         try:
             with anyio.fail_after(_REQUEST_TIMEOUT_SECONDS):
-                response = await self._client.post(path, **kwargs)
+                response = await self._client.post(
+                    backend_url(self._base_url, path), **kwargs
+                )
             response.raise_for_status()
             return response
         except Exception as e:
@@ -150,7 +162,9 @@ class BackendClient:
         self._refresh_auth()
         try:
             with anyio.fail_after(_REQUEST_TIMEOUT_SECONDS):
-                response = await self._client.get(path, **kwargs)
+                response = await self._client.get(
+                    backend_url(self._base_url, path), **kwargs
+                )
             response.raise_for_status()
             return response
         except httpx.HTTPStatusError as e:
@@ -164,14 +178,14 @@ class BackendClient:
 
     async def create_transcript(self, run_id: str) -> None:
         await self._post(
-            "/api/internal/create_transcript",
+            CREATE_TRANSCRIPT_PATH,
             params={"run_id": run_id},
         )
 
     async def get_message(self, run_id: str) -> MessageAddedEvent | None:
         try:
             response = await self._get(
-                "/api/internal/get_message",
+                GET_MESSAGE_PATH,
                 params={"run_id": run_id},
                 ignore_statuses=(404,),
             )
@@ -183,7 +197,7 @@ class BackendClient:
 
     async def delete_message(self, run_id: str) -> bool:
         response = await self._post(
-            "/api/internal/delete_message",
+            DELETE_MESSAGE_PATH,
             params={"run_id": run_id},
         )
         return response.json()
@@ -192,7 +206,7 @@ class BackendClient:
         """Number of events already stored, or None if the transcript is new."""
         try:
             response = await self._get(
-                "/api/internal/transcript_length",
+                TRANSCRIPT_LENGTH_PATH,
                 params={"run_id": run_id},
                 ignore_statuses=(404,),
             )
@@ -212,7 +226,7 @@ class BackendClient:
             # duplicating it.
             body["seq"] = seq
         await self._post(
-            "/api/internal/append_transcript",
+            APPEND_TRANSCRIPT_PATH,
             params={"run_id": run_id},
             json=body,
         )
@@ -228,7 +242,7 @@ class BackendClient:
         cache_write_tokens: int | None = None,
     ) -> None:
         await self._post(
-            "/api/internal/update_run_state",
+            UPDATE_RUN_STATE_PATH,
             params={"run_id": run_id},
             json={
                 "status": status,

@@ -16,7 +16,7 @@ from tenacity import (
     wait_exponential,
 )
 
-from karotte.backend_client import read_token
+from karotte.backend_client import PRESIGN_PATH, backend_url, is_retryable, read_token
 from karotte.container import is_containerized
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.untrusted_paths import (
@@ -30,14 +30,6 @@ from karotte.untrusted_paths import (
 _MAX_FILE_BYTES = 1024**3
 _MAX_TOTAL_BYTES = 4 * 1024**3
 _MAX_ENTRIES = 10_000
-
-
-def _is_retryable(exc: BaseException) -> bool:
-    if isinstance(exc, httpx.TransportError):
-        return True
-    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code >= 500:
-        return True
-    return False
 
 
 def save_artifact(config: EvaluationRunConfig, path: Path) -> None:
@@ -64,8 +56,8 @@ def save_artifact(config: EvaluationRunConfig, path: Path) -> None:
         return
 
     try:
-        if config.backend_uri:
-            _upload_artifact_via_presigned_url(config, path)
+        if backend_uri := config.backend_uri:
+            _upload_artifact_via_presigned_url(config, backend_uri, path)
         else:
             _save_artifact_locally(config, path)
     except (_Refused, OSError) as e:
@@ -256,7 +248,9 @@ def _maybe_create_target_dir(config: EvaluationRunConfig) -> Path:
     return _created_target_dir
 
 
-def _upload_artifact_via_presigned_url(config: EvaluationRunConfig, path: Path) -> None:
+def _upload_artifact_via_presigned_url(
+    config: EvaluationRunConfig, backend_uri: str, path: Path
+) -> None:
     """Upload each file of the artifact to a presigned URL from the backend.
 
     Upload failures are logged, not raised.
@@ -273,7 +267,7 @@ def _upload_artifact_via_presigned_url(config: EvaluationRunConfig, path: Path) 
 
     try:
         presigned_urls = _get_presigned_urls(
-            config, [artifact_path for _, artifact_path in files_to_upload]
+            config, backend_uri, [artifact_path for _, artifact_path in files_to_upload]
         )
         if not presigned_urls:
             return  # Error already logged
@@ -307,7 +301,7 @@ def _upload_artifact_via_presigned_url(config: EvaluationRunConfig, path: Path) 
 
 
 @retry(
-    retry=retry_if_exception(_is_retryable),
+    retry=retry_if_exception(is_retryable),
     stop=stop_after_delay(300),
     wait=wait_exponential(multiplier=1, max=10),
     reraise=True,
@@ -330,10 +324,10 @@ def _post_presigned_urls(
 
 
 def _get_presigned_urls(
-    config: EvaluationRunConfig, artifact_paths: list[str]
+    config: EvaluationRunConfig, backend_uri: str, artifact_paths: list[str]
 ) -> dict[str, str]:
     """Request presigned URLs from the backend."""
-    url = f"{config.backend_uri}/api/artifacts/presign"
+    url = backend_url(backend_uri, PRESIGN_PATH)
 
     try:
         return _post_presigned_urls(url, config, artifact_paths)
