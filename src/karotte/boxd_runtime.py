@@ -45,8 +45,7 @@ from karotte.vm_host import (
     unsupported_flag_problems,
 )
 
-PREFIX_ENV_VAR = "KAROTTE_BOXD_PREFIX"
-"""Starts the name of every machine and snapshot Karotte makes; ``karotte-`` by default."""
+PREFIX = "karotte-"
 ORG_ENV_VAR = "BOXD_ORG"
 
 RUN_ID_LABEL = "karotte_run_id"
@@ -108,10 +107,6 @@ def _org() -> str | None:
     return os.environ.get(ORG_ENV_VAR) or None
 
 
-def _prefix() -> str:
-    return os.environ.get(PREFIX_ENV_VAR) or "karotte-"
-
-
 def machine_size(size: VmSize) -> tuple[int, int]:
     """The smallest boxd machine, in vCPUs and GiB, that holds the VM."""
     for vcpus, gib in MACHINE_SIZES:
@@ -125,13 +120,13 @@ def machine_size(size: VmSize) -> tuple[int, int]:
 def snapshot_name(context: Path) -> str:
     """The snapshot holding the image built from ``context`` on this computer."""
     key = f"{owner()}:{context.absolute()}".encode()
-    return f"{_prefix()}{hashlib.sha256(key).hexdigest()[:16]}"
+    return f"{PREFIX}{hashlib.sha256(key).hexdigest()[:16]}"
 
 
 def _machine_name(role: str, label: str = "") -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:24]
     parts = [role, slug, secrets.token_hex(3)]
-    return _prefix() + "-".join(p for p in parts if p)
+    return PREFIX + "-".join(p for p in parts if p)
 
 
 # --- the build context ---

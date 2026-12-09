@@ -317,12 +317,11 @@ class TestContext:
     def test_the_snapshot_is_per_environment(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ):
-        monkeypatch.setenv("KAROTTE_BOXD_PREFIX", "t-")
         monkeypatch.setattr(boxd_runtime, "owner", lambda: "me@laptop")
 
         first = snapshot_name(tmp_path / "a")
 
-        assert first.startswith("t-") and len(first) == 18
+        assert first.startswith("karotte-") and len(first) == 24
         assert first == snapshot_name(tmp_path / "a") != snapshot_name(tmp_path / "b")
 
 
@@ -541,7 +540,6 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeBoxd:
     monkeypatch.setattr(boxd_runtime, "_stopped", set())
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("BOXD_ORG", "my-org")
-    monkeypatch.delenv("KAROTTE_BOXD_PREFIX", raising=False)
     monkeypatch.delenv("LOGURU_LEVEL", raising=False)
     return fake
 

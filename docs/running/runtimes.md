@@ -9,7 +9,7 @@ Pick one with `--runtime` on `karotte run` and `karotte build`:
 | `apple-container`             | A VM per run through Apple's [`container`](https://github.com/apple/container).                          |
 | `firecracker`                 | A [Firecracker](https://firecracker-microvm.github.io/) microVM per run. The image is built with docker. |
 | `modal`                       | A [Modal](https://modal.com/) VM sandbox per run, in the cloud. The image is built on Modal.             |
-| `boxd`                        | A [boxd](https://boxd.sh/?ref=karotte) VM per run, in the cloud. The image is built with docker on boxd. |
+| `boxd`                        | A [boxd](https://boxd.sh/) VM per run, in the cloud. The image is built with docker on boxd.             |
 | `docker`, `podman`, `nerdctl` | A container on the host kernel, under the engine's default OCI runtime (usually runc).                   |
 | `docker:gvisor`               | A docker container under [gVisor](https://gvisor.dev/), which runs its own kernel in user space.         |
 
@@ -26,7 +26,7 @@ If you don't pass `--runtime`, Karotte uses your platform's VM, so the student g
 `karotte run` logs which runtime it picked.
 If your machine can run the VM but it isn't set up yet, Karotte stops before the run and tells you what's missing and how to fix it.
 Pass `--runtime modal` to run in a VM on [Modal](https://modal.com/) (see [its setup](#modal)).
-Pass `--runtime boxd` to run in a VM on [boxd](https://boxd.sh/?ref=karotte) (see [its setup](#boxd)).
+Pass `--runtime boxd` to run in a VM on [boxd](https://boxd.sh/) (see [its setup](#boxd)).
 Pass `--runtime docker` (or `podman`) if you want to run in a container instead of a VM.
 
 Tasks that need devices passed through, such as a GPU, run under docker.
@@ -132,7 +132,7 @@ uv add 'karotte[boxd]'
 export BOXD_API_KEY=...
 ```
 
-You can create a key with `boxd auth keys create karotte` or in the [boxd console](https://app.boxd.sh/?ref=karotte).
+You can create a key with `boxd auth keys create karotte` or in the [boxd console](https://app.boxd.sh/).
 `BOXD_ORG` picks the organization the machines go in, and `BOXD_REGION` picks the region (`fra` or `nyc`).
 
 `karotte build --runtime boxd` builds the image with docker in a boxd machine, saves that machine as a snapshot and deletes the machine.
@@ -272,6 +272,5 @@ Variables for the host:
 | `KAROTTE_FIRECRACKER_JAILER`           | `1` starts the VM through Firecracker's jailer. Needs root.                                                                                |
 | `KAROTTE_FIRECRACKER_DNS`              | Comma-separated nameservers for the guest, instead of the host's.                                                                          |
 | `KAROTTE_FIRECRACKER_WATCHDOG_SECONDS` | How long the guest may go without answering before Karotte kills its VM. Default 120; `0` turns it off.                                    |
-| `KAROTTE_BOXD_PREFIX`                  | Starts the names of the boxd machines and snapshots Karotte makes. Default `karotte-`.                                                     |
 
 `KAROTTE_STUDENT_NETWORK`, `KAROTTE_INFERENCE_SERVICE_TIER` and `LOGURU_LEVEL` are forwarded from your shell into the sandbox.
