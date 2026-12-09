@@ -149,7 +149,6 @@ class EngineBackend(ContainerBackend):
             [
                 "/root/.venv/bin/karotte",
                 "run",
-                "--no-containerized",
                 *(["--prepare-only"] if prepare_only else []),
                 "--config",
                 run_config.model_dump_json(),

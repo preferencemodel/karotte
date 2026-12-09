@@ -107,14 +107,13 @@ It has to be the same step.
 The check sees only the final filesystem.
 If a credential is written in one layer and deleted in a later one, it passes the check but still ships in the layer that holds it.
 
-## `--no-containerized`
+## Inside a Karotte image
 
-`--no-containerized` runs the task in the current process instead of starting a container.
-It only works inside a Karotte image, where the `Containerfile` sets `KAROTTE_CONTAINERIZED`.
-Anywhere else, `karotte run` refuses it.
-Karotte uses it inside the container it starts.
+Inside a Karotte image, `karotte run` runs the task in the current process instead of starting a container.
+It knows it's inside one because the image's `Containerfile` sets `KAROTTE_CONTAINERIZED`.
+Karotte relies on this inside the container it starts.
 
-`--dev`, `--mount`, `--plugin-path`, `--keep-containers` and `-n` greater than 1 all need a container, so you can't combine them with `--no-containerized`.
+`--dev`, `--mount`, `--plugin-path`, `--keep-containers` and `-n` greater than 1 all start containers, so `karotte run` refuses them inside an image.
 
 ## Lint and test
 

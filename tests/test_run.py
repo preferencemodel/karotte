@@ -11,7 +11,10 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 import typer
+from loguru import logger
+from typer.testing import CliRunner
 
+from karotte.cli import app
 from karotte.cli.run import (
     PROXY_ENTRY_POINT_GROUP,
     _run_without_ui,  # pyright: ignore[reportPrivateUsage]
@@ -64,56 +67,80 @@ def in_karotte_image(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
 
 
-def test_raises_error_if_trying_to_run_multiple_runs_without_containerization(
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.usefixtures("in_karotte_image")
+@pytest.mark.parametrize(
+    ("options", "flag"),
+    [
+        ({"n_parallel": 2}, "--n-parallel"),
+        ({"dev": True}, "--dev"),
+        ({"mount": ["/a:/b"]}, "--mount"),
+        ({"plugin_path": ["plugins"]}, "--plugin-path"),
+        ({"keep_containers": True}, "--keep-containers"),
+    ],
+)
+def test_container_options_abort_inside_a_karotte_container(
+    capsys: pytest.CaptureFixture[str], options: dict[str, Any], flag: str
 ):
-    with pytest.raises(typer.Abort):
-        run(config="", containerized=False, n_parallel=2)
-
-    _, stderr = capsys.readouterr()
-    assert "Cannot run multiple runs without containerization." in stderr
-
-
-def test_raises_error_if_trying_to_mount_dev_files_without_containerization(
-    capsys: pytest.CaptureFixture[str],
-):
-    with pytest.raises(typer.Abort):
-        run(config="", containerized=False, dev=True)
-
-    _, stderr = capsys.readouterr()
-    assert "Cannot use the `--dev` option without containerization." in stderr
-
-
-def test_raises_error_if_trying_to_keep_containers_without_containerization(
-    capsys: pytest.CaptureFixture[str],
-):
-    with pytest.raises(typer.Abort):
-        run(config="", containerized=False, keep_containers=True)
-
-    _, stderr = capsys.readouterr()
-    assert (
-        "Cannot use the `--keep-containers` option without containerization." in stderr
-    )
-
-
-@pytest.mark.parametrize("prepare_only", [False, True])
-def test_no_containerized_aborts_outside_a_karotte_container(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    prepare_only: bool,
-):
-    monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
     with (
         patch("karotte.cli.run.parse_config") as parse,
         pytest.raises(typer.Abort),
     ):
-        run(config="{}", containerized=False, prepare_only=prepare_only)
+        run(config="{}", **options)
 
     assert capsys.readouterr().err.strip() == (
-        "--no-containerized only runs inside a karotte container image; "
-        + "drop the flag to run in a container."
+        f"Cannot use `{flag}` inside a karotte container."
     )
     parse.assert_not_called()
+
+
+def _invoke_with_flag(flag: str) -> list[str]:
+    warnings: list[str] = []
+    handler = logger.add(warnings.append, level="WARNING", format="{message}")
+    try:
+        with (
+            patch("karotte.cli.run.require_environment"),
+            patch("karotte.cli.run.parse_config", side_effect=RuntimeError("parsed")),
+        ):
+            result = CliRunner().invoke(app, ["run", "--config", "{}", flag])
+    finally:
+        logger.remove(handler)
+    assert isinstance(result.exception, RuntimeError), result.output
+    return warnings
+
+
+@pytest.mark.parametrize("flag", ["--no-containerized", "--containerized"])
+def test_the_old_containerized_flag_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, flag: str
+):
+    """Launchers still pass it; outside an image the run still launches a container."""
+    monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
+
+    _invoke_with_flag(flag)
+
+
+def test_no_containerized_on_the_host_warns_that_a_container_is_used(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
+
+    assert _invoke_with_flag("--no-containerized") == [
+        "--no-containerized is ignored; the run starts a container.\n"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flag", "in_image"),
+    [("--containerized", False), ("--no-containerized", True)],
+)
+def test_the_old_containerized_flag_warns_only_where_it_is_misleading(
+    monkeypatch: pytest.MonkeyPatch, flag: str, in_image: bool
+):
+    if in_image:
+        monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
+    else:
+        monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
+
+    assert _invoke_with_flag(flag) == []
 
 
 def test_raises_error_if_trying_to_prepare_only_with_parallel_runs(
@@ -128,7 +155,7 @@ def test_raises_error_if_trying_to_prepare_only_with_parallel_runs(
 
 @pytest.fixture(autouse=True)
 def _restore_proxy_env(monkeypatch: pytest.MonkeyPatch):
-    """Uncontainerized runs with a proxy export it into os.environ."""
+    """In-container runs with a proxy export it into os.environ."""
     for var in ("KAROTTE_PROXY_URL", "ANTHROPIC_BASE_URL"):
         monkeypatch.setenv(var, "")
         monkeypatch.delenv(var)
@@ -385,7 +412,6 @@ class TestProxyApiKeyFallback:
         ):
             run(
                 config=run_config.model_dump_json(),
-                containerized=False,
                 proxy=proxy,
                 no_proxy=no_proxy,
             )
@@ -442,7 +468,7 @@ class TestProxyPlaceholderForReferencedKey:
             ),
             patch("karotte.cli.run.anyio") as mock_anyio,
         ):
-            run(config=config, containerized=False, proxy=proxy, no_proxy=not proxy)
+            run(config=config, proxy=proxy, no_proxy=not proxy)
         return mock_anyio
 
     def _config(self, key: str | None, **fields: Any) -> str:
@@ -540,7 +566,7 @@ class TestConfigFromFlags:
             ),
             patch("karotte.cli.run.anyio") as mock_anyio,
         ):
-            run(containerized=False, no_proxy=True, **kwargs)
+            run(no_proxy=True, **kwargs)
         return mock_anyio.run.call_args.args[1]
 
     def _config(self, **fields: Any) -> str:
@@ -714,15 +740,14 @@ class TestConfigFromFlags:
             run(
                 config=self._config(),
                 model="claude-fable-5",
-                containerized=False,
                 proxy="https://proxy.example",
             )
 
         assert mock_anyio.run.call_args.args[1].model_api_key == "model_api_key"
 
 
-class TestUncontainerizedProxyEnv:
-    """With --no-containerized, the proxy is applied to this process's environment."""
+class TestInContainerProxyEnv:
+    """Inside the container, the proxy is applied to this process's environment."""
 
     PROXY_VARS: tuple[str, ...] = ("KAROTTE_PROXY_URL", "ANTHROPIC_BASE_URL")
 
@@ -751,7 +776,7 @@ class TestUncontainerizedProxyEnv:
             ),
             patch("karotte.cli.run.anyio.run", side_effect=record),
         ):
-            run(config="{}", containerized=False, proxy=proxy, no_proxy=no_proxy)
+            run(config="{}", proxy=proxy, no_proxy=no_proxy)
         return seen
 
     def test_an_explicit_proxy_is_applied(self, monkeypatch: pytest.MonkeyPatch):
@@ -846,7 +871,7 @@ def test_run_uses_the_preprocessed_config(monkeypatch: pytest.MonkeyPatch):
         patch("karotte.cli.run.build_configs", return_value=[preprocessed]),
         patch("karotte.cli.run._run_without_ui"),
     ):
-        run(config="{}", containerized=False, no_ui=True)
+        run(config="{}", no_ui=True)
 
     preprocess.assert_called_once_with(parsed)
     assert RubricJudge.default_api_key == "from-preprocessor"
@@ -884,7 +909,7 @@ def test_run_renews_the_preprocessed_keys():
         patch("karotte.cli.run._run_without_ui"),
         patch("karotte.cli.run.register") as register,
     ):
-        run(config="{}", containerized=False, no_ui=True)
+        run(config="{}", no_ui=True)
 
     backend = {"backend_uri": "https://backend.example", "run_id": "r"}
     assert register.call_args_list == [
@@ -922,7 +947,7 @@ def test_the_judges_default_model_comes_from_the_config(
         patch("karotte.cli.run.build_configs", return_value=[parsed]),
         patch("karotte.cli.run._run_without_ui"),
     ):
-        run(config="{}", containerized=False, no_ui=True)
+        run(config="{}", no_ui=True)
 
     assert RubricJudge.default_model == expected
 
@@ -1055,15 +1080,6 @@ class TestPluginPath:
 
         assert "Unknown agent 'plugin-agent'" in capsys.readouterr().err
 
-    def test_needs_containerization(self, capsys: pytest.CaptureFixture[str]):
-        with pytest.raises(typer.Abort):
-            run(config="", containerized=False, plugin_path=["plugins"])
-
-        assert (
-            "Cannot use the `--plugin-path` option without containerization."
-            in capsys.readouterr().err
-        )
-
     def test_a_missing_folder_aborts(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
     ):
@@ -1114,12 +1130,7 @@ class TestSanitizePathsTiming:
     containerized run (where stripping non-root PATH entries can hide the
     container runtime)."""
 
-    def _run(self, *, containerized: bool) -> MagicMock:
-        return self._run_recording(
-            "sanitize_paths_and_reexec", containerized=containerized
-        )
-
-    def _run_recording(self, target: str, *, containerized: bool) -> MagicMock:
+    def _run_recording(self, target: str) -> MagicMock:
         run_config = EvaluationRunConfig(
             run_id="test",
             task_id="example-task",
@@ -1144,7 +1155,7 @@ class TestSanitizePathsTiming:
             patch("karotte.cli.run.build_configs", return_value=[run_config]),
             patch("karotte.cli.run._run_without_ui"),
         ):
-            run(config="{}", containerized=containerized, no_ui=True, runtime="podman")
+            run(config="{}", no_ui=True, runtime="podman")
         return {
             "sanitize_paths_and_reexec": mock_sanitize,
             "harden_filesystem": mock_harden,
@@ -1154,17 +1165,12 @@ class TestSanitizePathsTiming:
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
-        mock_sanitize = self._run(containerized=True)
+        mock_sanitize = self._run_recording("sanitize_paths_and_reexec")
         mock_sanitize.assert_not_called()
-
-    def test_called_on_uncontainerized_path(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
-        mock_sanitize = self._run(containerized=False)
-        mock_sanitize.assert_called_once()
 
     def test_called_inside_container(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
-        mock_sanitize = self._run(containerized=True)
+        mock_sanitize = self._run_recording("sanitize_paths_and_reexec")
         mock_sanitize.assert_called_once()
 
     def test_the_filesystem_is_hardened_on_the_same_path(
@@ -1173,13 +1179,13 @@ class TestSanitizePathsTiming:
         """The mounts a runtime leaves world-writable are the container's, so
         they are closed where the untrusted agent is hosted and nowhere else."""
         monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
-        assert self._run_recording("harden_filesystem", containerized=True).called
+        assert self._run_recording("harden_filesystem").called
 
     def test_the_filesystem_is_not_hardened_on_the_host(
         self, monkeypatch: pytest.MonkeyPatch
     ):
         monkeypatch.delenv("KAROTTE_CONTAINERIZED", raising=False)
-        mock_harden = self._run_recording("harden_filesystem", containerized=True)
+        mock_harden = self._run_recording("harden_filesystem")
         mock_harden.assert_not_called()
 
 
@@ -1288,7 +1294,7 @@ def test_keep_containers_message_uses_the_actual_runtime(
 
 @pytest.mark.usefixtures("in_karotte_image")
 class TestChownOutputsAfterRun:
-    def _run_uncontainerized(self, anyio_mock: MagicMock, chown: MagicMock) -> None:
+    def _run_in_process(self, anyio_mock: MagicMock, chown: MagicMock) -> None:
         run_config = EvaluationRunConfig(
             run_id="r", task_id="t", model="m", model_api_key="k"
         )
@@ -1308,12 +1314,12 @@ class TestChownOutputsAfterRun:
             ),
             patch("karotte.cli.run.anyio", anyio_mock),
         ):
-            run(config="{}", containerized=False)
+            run(config="{}")
 
     def test_outputs_are_chowned_after_the_run(self):
         chown = MagicMock()
 
-        self._run_uncontainerized(MagicMock(run=MagicMock(return_value=None)), chown)
+        self._run_in_process(MagicMock(run=MagicMock(return_value=None)), chown)
 
         chown.assert_called_once()
 
@@ -1324,7 +1330,7 @@ class TestChownOutputsAfterRun:
         chown = MagicMock()
 
         with pytest.raises(RuntimeError):
-            self._run_uncontainerized(anyio_mock, chown)
+            self._run_in_process(anyio_mock, chown)
 
         chown.assert_called_once()
 
@@ -1367,19 +1373,6 @@ class TestMissingRuntime:
         assert exc_info.value.exit_code == 1
         assert capsys.readouterr().err.strip() == message
         parse.assert_not_called()
-
-    def test_not_checked_without_containerization(
-        self, monkeypatch: pytest.MonkeyPatch
-    ):
-        monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
-        with (
-            patch("karotte.build.which", return_value=None) as which,
-            patch("karotte.cli.run.parse_config", side_effect=RuntimeError("parsed")),
-            pytest.raises(RuntimeError, match="parsed"),
-        ):
-            run(config="{}", containerized=False)
-
-        which.assert_not_called()
 
     def test_not_checked_inside_the_container(self, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
@@ -1424,7 +1417,7 @@ class TestMissingBuildx:
 class TestExitCode:
     """A host-side run exits non-zero when a run ends in an error event; the backend's in-pod run and failed tasks exit 0."""
 
-    def _run_uncontainerized(
+    def _run_in_process(
         self, anyio_result: object, *, exit_on_error: bool = True
     ) -> None:
         run_config = EvaluationRunConfig(
@@ -1449,13 +1442,13 @@ class TestExitCode:
             ),
             patch("karotte.cli.run.anyio", anyio_mock),
         ):
-            run(config="{}", containerized=False)
+            run(config="{}")
 
     def test_exits_1_when_the_run_ended_in_an_error(self):
         error = ErrorEvent(exception_type="TurnLimitReachedError", message="x")
 
         with pytest.raises(typer.Exit) as exc_info:
-            self._run_uncontainerized(error)
+            self._run_in_process(error)
 
         assert exc_info.value.exit_code == 1
 
@@ -1463,12 +1456,12 @@ class TestExitCode:
         error = ErrorEvent(exception_type="KeyboardInterrupt", message="")
 
         with pytest.raises(typer.Exit) as exc_info:
-            self._run_uncontainerized(error)
+            self._run_in_process(error)
 
         assert exc_info.value.exit_code == 130
 
     def test_exits_0_when_the_run_did_not_error(self):
-        self._run_uncontainerized(None)
+        self._run_in_process(None)
 
     def test_backend_invocation_exits_0_on_an_error(
         self, monkeypatch: pytest.MonkeyPatch
@@ -1476,7 +1469,7 @@ class TestExitCode:
         monkeypatch.delenv(EXIT_ON_RUN_ERROR_ENV_VAR, raising=False)
         error = ErrorEvent(exception_type="TurnLimitReachedError", message="x")
 
-        self._run_uncontainerized(error, exit_on_error=False)
+        self._run_in_process(error, exit_on_error=False)
 
     @patch("karotte.cli.run.clean_up_old_containers")
     @patch("karotte.cli.run.build_container")
@@ -1942,7 +1935,6 @@ class TestRunFromSource:
         result = self._run(
             env,
             task="t",
-            containerized=False,
             runtime="podman",
             build_context="sub",
             n_parallel=3,
@@ -1962,7 +1954,6 @@ class TestRunFromSource:
         )
 
         assert result.flags == [
-            "--no-containerized",
             "--runtime",
             "podman",
             "--build-context",

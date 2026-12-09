@@ -728,6 +728,7 @@ class TestRun:
             (s, e) for s, e in zip(fake.scripts, fake.exec_envs) if "docker create" in s
         ]
         assert f":{CONFIG_PATH}" in create
+        assert f"run --config {CONFIG_PATH}" in create
         assert "--privileged" in create
         assert env == {
             "KAROTTE_SANDBOX": "vm",

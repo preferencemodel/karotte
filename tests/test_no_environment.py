@@ -21,12 +21,17 @@ NO_ENVIRONMENT = (
     "No karotte environment found. cd into one and run `uv run karotte ...` there."
 )
 
-COMMANDS = [
-    ["tasks", "list"],
-    ["create-run-config"],
-    ["check"],
-    ["run", "--config", "{}"],
-    ["run", "--config", "{}", "--no-containerized"],
+RUN = ["run", "--config", "{}"]
+RUN_CASES = [
+    pytest.param(RUN, False, id="run"),
+    pytest.param(RUN, True, id="run in a karotte image"),
+]
+CASES = [
+    *(
+        pytest.param(args, False, id=" ".join(args))
+        for args in [["tasks", "list"], ["create-run-config"], ["check"]]
+    ),
+    *RUN_CASES,
 ]
 
 
@@ -48,18 +53,16 @@ def _real_task_loader(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("karotte.build._buildx_available", lambda: True)
 
 
-def _in_karotte_image_for_no_containerized(
-    monkeypatch: pytest.MonkeyPatch, args: list[str]
-) -> None:
-    if "--no-containerized" in args:
+def _in_karotte_image(monkeypatch: pytest.MonkeyPatch, in_image: bool) -> None:
+    if in_image:
         monkeypatch.setenv("KAROTTE_CONTAINERIZED", "1")
 
 
-@pytest.mark.parametrize("args", COMMANDS, ids=" ".join)
+@pytest.mark.parametrize(("args", "in_image"), CASES)
 def test_outside_an_environment_prints_one_line(
-    monkeypatch: pytest.MonkeyPatch, args: list[str]
+    monkeypatch: pytest.MonkeyPatch, args: list[str], in_image: bool
 ):
-    _in_karotte_image_for_no_containerized(monkeypatch, args)
+    _in_karotte_image(monkeypatch, in_image)
     with _parse_config_unreachable():
         result = runner.invoke(app, args)
 
@@ -102,12 +105,12 @@ def test_a_broken_environment_keeps_its_traceback(
     assert NO_ENVIRONMENT not in result.stderr
 
 
-@pytest.mark.parametrize("args", COMMANDS[3:], ids=" ".join)
+@pytest.mark.parametrize(("args", "in_image"), RUN_CASES)
 def test_run_goes_on_with_a_broken_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, args: list[str], in_image: bool
 ):
     _install_environment(monkeypatch, tmp_path, "import not_a_real_dependency_xyz\n")
-    _in_karotte_image_for_no_containerized(monkeypatch, args)
+    _in_karotte_image(monkeypatch, in_image)
 
     with _parse_config_unreachable():
         result = runner.invoke(app, args)

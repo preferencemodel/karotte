@@ -167,7 +167,6 @@ def guest_argv(run_config: EvaluationRunConfig, prepare_only: bool) -> list[str]
     return [
         KAROTTE_BIN,
         "run",
-        "--no-containerized",
         *(["--prepare-only"] if prepare_only else []),
         "--config",
         run_config.model_dump_json(),

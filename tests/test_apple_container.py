@@ -393,10 +393,9 @@ class TestRunCommand:
         command = run_command(config, proxy_url="http://proxy:4000")
 
         image = command.index("karotte")
-        assert command[image + 1 : image + 5] == [
+        assert command[image + 1 : image + 4] == [
             "/root/.venv/bin/karotte",
             "run",
-            "--no-containerized",
             "--config",
         ]
         assert env_value(command, "ANTHROPIC_BASE_URL") == "http://proxy:4000"

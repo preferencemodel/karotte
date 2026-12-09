@@ -382,7 +382,7 @@ def _pin_host(url: str, ips: list[str]) -> None:
         logger.warning(f"Could not pin {host} in {HOSTS_FILE}: {exc}")
 
 
-async def run_non_containerized(
+async def run_in_process(
     run_config: EvaluationRunConfig, task: Task
 ) -> ErrorEvent | None:
     """Run the task in this process and return the error the run ended in, if any."""
@@ -433,17 +433,14 @@ async def run_non_containerized(
 def prepared_sentinel_path(run_id: str) -> Path:
     """Path of the readiness marker written once an env is prepared and held.
 
-    The marker lives in the env's own filesystem: for a containerized run it
-    exists only inside the container (check it with e.g.
+    The marker exists only inside the container (check it with e.g.
     ``podman exec karotte_run_<run_id> test -f /tmp/karotte_prepared_<run_id>``),
     not on the host.
     """
     return Path(f"/tmp/karotte_prepared_{run_id}")
 
 
-async def prepare_non_containerized(
-    run_config: EvaluationRunConfig, task: Task
-) -> None:
+async def prepare_in_process(run_config: EvaluationRunConfig, task: Task) -> None:
     """Set up an env up to the step loop, then hold it open.
 
     Skips the agentic loop and all scoring, and produces no transcript /
@@ -477,7 +474,7 @@ def hold_prepared_env(run_config: EvaluationRunConfig, task: Task) -> None:
     else, e.g. a setup failure, still exits non-zero.
     """
     try:
-        anyio.run(prepare_non_containerized, run_config, task)
+        anyio.run(prepare_in_process, run_config, task)
     except KeyboardInterrupt:
         logger.info("Held env stopped.")
 

@@ -564,7 +564,6 @@ def create_script(run_config: EvaluationRunConfig, env: dict[str, str]) -> str:
         'exec "$0" "$@" 2>&1',
         KAROTTE_BIN,
         "run",
-        "--no-containerized",
         "--config",
         CONFIG_PATH,
     ]
@@ -639,7 +638,7 @@ def run_boxd(
             update={"transcript_file": f"/out/{transcript.name}"}
         )
 
-    argv = [KAROTTE_BIN, "run", "--no-containerized", "--config", CONFIG_PATH]
+    argv = [KAROTTE_BIN, "run", "--config", CONFIG_PATH]
     snapshot = snapshot_name(Path(build_context).absolute())
     relay = ExecRelay(run_config.websocket_config.port)
     client = None

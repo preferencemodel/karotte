@@ -29,7 +29,7 @@ from karotte.run_helpers import (
     get_container_run_command,
     parse_config,
     run_containerized,
-    run_non_containerized,
+    run_in_process,
 )
 from karotte.runtime import Runtime
 from karotte.schemas import RunStatus
@@ -895,7 +895,7 @@ class TestGetContainerRunCommand:
 
         assert "/root/.venv/bin/karotte" in command
         assert "run" in command
-        assert "--no-containerized" in command
+        assert "--no-containerized" not in command
         assert "--config" in command
 
     def test_keep_container_false_includes_rm_flag(
@@ -1564,7 +1564,6 @@ class TestWritableMountWarning:
         ):
             run(
                 config="{}",
-                containerized=True,
                 runtime="podman",
                 build_context=".",
                 n_parallel=2,
@@ -1596,7 +1595,6 @@ class TestWritableMountWarning:
         ):
             run(
                 config="{}",
-                containerized=True,
                 runtime="podman",
                 build_context=".",
                 n_parallel=2,
@@ -1627,7 +1625,6 @@ class TestWritableMountWarning:
         ):
             run(
                 config="{}",
-                containerized=True,
                 runtime="podman",
                 build_context=".",
                 n_parallel=1,
@@ -2359,9 +2356,9 @@ class TestValidateGvisorRuntime:
         assert "gvisor-bin" in err
 
 
-class TestRunNonContainerizedBackendStreaming:
+class TestRunInProcessBackendStreaming:
     async def _backend_events(self, config: EvaluationRunConfig) -> list[object] | None:
-        from karotte.run_helpers import run_non_containerized
+        from karotte.run_helpers import run_in_process
 
         event = object()
         received: list[list[object]] = []
@@ -2387,7 +2384,7 @@ class TestRunNonContainerizedBackendStreaming:
                 fake_backend,
             ),
         ):
-            await run_non_containerized(config, MagicMock())
+            await run_in_process(config, MagicMock())
         if not received:
             return None
         assert received == [[event]]
@@ -2542,8 +2539,8 @@ class TestOutputDirOwnerOnHost:
         assert self._command(sample_config, tmp_path) == []
 
 
-class TestRunNonContainerizedResult:
-    """run_non_containerized reports the error a run ended in, and nothing for a pass or fail."""
+class TestRunInProcessResult:
+    """run_in_process reports the error a run ended in, and nothing for a pass or fail."""
 
     async def _run(
         self, sample_config: EvaluationRunConfig, events: list[Any]
@@ -2563,7 +2560,7 @@ class TestRunNonContainerizedResult:
             patch("karotte.run_helpers.stream_transcript_to_websocket", drain),
             patch("karotte.run_helpers.stream_transcript_to_stdout", drain),
         ):
-            return await run_non_containerized(sample_config, MagicMock())
+            return await run_in_process(sample_config, MagicMock())
 
     @pytest.mark.asyncio
     async def test_returns_the_error_event_of_an_errored_run(

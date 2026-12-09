@@ -249,15 +249,14 @@ class TestConfig:
 
 
 class TestGuestInputs:
-    def test_argv_runs_karotte_uncontainerized(self):
+    def test_argv_runs_karotte(self):
         config = _config(transcript_file="/out/t.json")
 
         argv = guest_argv(config, prepare_only=False)
 
-        assert argv[:3] == ["/root/.venv/bin/karotte", "run", "--no-containerized"]
-        assert argv[3] == "--config"
+        assert argv[:3] == ["/root/.venv/bin/karotte", "run", "--config"]
         assert (
-            EvaluationRunConfig.model_validate_json(argv[4]).transcript_file
+            EvaluationRunConfig.model_validate_json(argv[3]).transcript_file
             == "/out/t.json"
         )
         assert "--prepare-only" in guest_argv(config, prepare_only=True)

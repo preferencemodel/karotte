@@ -220,12 +220,9 @@ def run(
             + "Default without --config: out/transcript.json."
         ),
     ] = None,
+    # Ignored; kept so launchers that still pass it keep working.
     containerized: Annotated[
-        bool,
-        typer.Option(
-            help="Whether to execute the run inside a docker/podman container. "
-            + "--no-containerized only works inside a karotte container image."
-        ),
+        bool, typer.Option("--containerized/--no-containerized", hidden=True)
     ] = True,
     runtime: Annotated[
         Runtime | None,
@@ -245,7 +242,7 @@ def run(
             "--n-parallel",
             "-n",
             metavar="N",
-            help="Number of parallel runs. Can only be >1 when running containerized.",
+            help="Number of parallel runs.",
         ),
     ] = 1,
     websocket_port: Annotated[
@@ -262,7 +259,6 @@ def run(
         typer.Option(
             help="Skip the image build and bind the environment's src/environment "
             + "folder into the container, to iterate quickly on environment code. "
-            + "Can only be used when running containerized. "
             + "Changed dependencies or env/scoring data still need a rebuild."
         ),
     ] = False,
@@ -277,8 +273,7 @@ def run(
             + "Can be specified multiple times. "
             + "Use @file.txt to read mount specs from a file (one per line; "
             + "blank lines and lines starting with # are ignored). "
-            + "When running parallel containers, all containers share the same bind mounts. "
-            + "Can only be used when running containerized.",
+            + "When running parallel containers, all containers share the same bind mounts.",
         ),
     ] = None,
     plugin_path: Annotated[
@@ -288,8 +283,7 @@ def run(
             metavar="DIR",
             help="Load Karotte plugins, such as CLI agents, from a folder holding "
             + "their packages and .dist-info. The folder is mounted read-only where "
-            + "only root can read it. Can be specified multiple times. "
-            + "Can only be used when running containerized.",
+            + "only root can read it. Can be specified multiple times.",
         ),
     ] = None,
     no_ui: Annotated[
@@ -333,7 +327,7 @@ def run(
         str | None,
         typer.Option(
             "--proxy",
-            help="Proxy URL for API calls. Sets ANTHROPIC_BASE_URL and KAROTTE_PROXY_URL for the run; with --no-containerized only if neither is set yet. Defaults to the one an installed plugin registers.",
+            help="Proxy URL for API calls. Sets ANTHROPIC_BASE_URL and KAROTTE_PROXY_URL for the run; inside a karotte container only if neither is set yet. Defaults to the one an installed plugin registers.",
         ),
     ] = None,
     no_proxy: Annotated[
@@ -350,8 +344,8 @@ def run(
             help="Set up the env like a real run, including tools and the task "
             + "pre-hook, then hold it open without running any steps, so you can "
             + "exec in and inspect it. Readiness is signaled by a marker file in "
-            + "/tmp named karotte_prepared_ plus the run ID. Containerized, the env "
-            + "is held in its container (karotte_run_<id>); with --no-containerized "
+            + "/tmp named karotte_prepared_ plus the run ID. On the host, the env is "
+            + "held in its container (karotte_run_<id>); inside a karotte container, "
             + "the current process holds it. Cannot be combined with --n-parallel > 1.",
         ),
     ] = False,
@@ -394,7 +388,6 @@ def run(
             no_pre_build=no_pre_build,
             dev=dev,
             options=_source_run_options(
-                containerized=containerized,
                 runtime=runtime,
                 build_context=build_context,
                 n_parallel=n_parallel,
@@ -418,17 +411,23 @@ def run(
     if pre_build or no_pre_build:
         abort("--pre-build and --no-pre-build only apply with a SOURCE.")
 
-    if n_parallel > 1 and not containerized:
-        abort("Cannot run multiple runs without containerization.")
+    # Outside a karotte container this process launches one; inside, it is the run.
+    launches_container = not is_containerized()
+    if launches_container and not containerized:
+        logger.warning("--no-containerized is ignored; the run starts a container.")
+    if not launches_container:
+        for flag, used in [
+            ("--n-parallel", n_parallel > 1),
+            ("--dev", dev),
+            ("--mount", bool(mount)),
+            ("--plugin-path", bool(plugin_path)),
+            ("--keep-containers", keep_containers),
+        ]:
+            if used:
+                abort(f"Cannot use `{flag}` inside a karotte container.")
 
     if prepare_only and n_parallel > 1:
         abort("Cannot use --prepare-only with --n-parallel > 1.")
-
-    if dev and not containerized:
-        abort("Cannot use the `--dev` option without containerization.")
-
-    if plugin_path and not containerized:
-        abort("Cannot use the `--plugin-path` option without containerization.")
 
     if model_api_key_file is not None:
         model_api_key = Path(model_api_key_file).read_text()
@@ -448,25 +447,11 @@ def run(
 
     proxy_url = None if no_proxy else proxy or default_proxy_url()
 
-    if mount and not containerized:
-        abort("Cannot use the `--mount` option without containerization.")
-
     if mount:
         mount = _expand_mount_file_references(mount)
         _validate_mount_specs(mount)
 
     plugin_mounts = _plugin_mounts(plugin_path or [])
-
-    if keep_containers and not containerized:
-        abort("Cannot use the `--keep-containers` option without containerization.")
-
-    # Outside a karotte container this process launches one; inside, it is the run.
-    launches_container = not is_containerized()
-    if not containerized and launches_container:
-        abort(
-            "--no-containerized only runs inside a karotte container image; "
-            + "drop the flag to run in a container."
-        )
 
     if proxy_url:
         for env_var in _key_env_vars(config):
@@ -560,13 +545,13 @@ def run(
 
         error = None
         with run_mcp_server(run_config.mcp_server_config), staged_mounts.copied_back():
-            from karotte.run_helpers import hold_prepared_env, run_non_containerized
+            from karotte.run_helpers import hold_prepared_env, run_in_process
 
             if prepare_only:
                 hold_prepared_env(run_config, loaded_task)
             else:
                 try:
-                    error = anyio.run(run_non_containerized, run_config, loaded_task)
+                    error = anyio.run(run_in_process, run_config, loaded_task)
                 finally:
                     chown_outputs(run_config)
         # The backend's pods rely on exit 0; only the host's containers ask for a non-zero exit.
@@ -709,7 +694,6 @@ def _run_from_source(
 
 def _source_run_options(
     *,
-    containerized: bool,
     runtime: Runtime | None,
     build_context: str,
     n_parallel: int,
@@ -729,8 +713,6 @@ def _source_run_options(
 ) -> list[str]:
     """The `run` options to pass on, with host paths made absolute."""
     options: list[str] = []
-    if not containerized:
-        options.append("--no-containerized")
     if runtime is not None:
         options += ["--runtime", runtime]
     if build_context != ".":
