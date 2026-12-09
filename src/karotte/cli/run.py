@@ -460,7 +460,9 @@ def run(
     if keep_containers and not containerized:
         abort("Cannot use the `--keep-containers` option without containerization.")
 
-    if not containerized and not is_containerized():
+    # Outside a karotte container this process launches one; inside, it is the run.
+    launches_container = not is_containerized()
+    if not containerized and launches_container:
         abort(
             "--no-containerized only runs inside a karotte container image; "
             + "drop the flag to run in a container."
@@ -474,8 +476,7 @@ def run(
     require_environment()
     # An explicit runtime is checked before anything else; the default needs
     # the task's hardware, so it is checked once that is known.
-    on_host = containerized and not is_containerized()
-    if on_host and runtime is not None:
+    if launches_container and runtime is not None:
         require_runtime(runtime)
         if not dev:
             require_builder(runtime)
@@ -493,15 +494,15 @@ def run(
 
     if runtime is None:
         runtime = default_runtime(
-            load_task(run_config).required_hardware if on_host else None
+            load_task(run_config).required_hardware if launches_container else None
         )
-        if on_host:
+        if launches_container:
             logger.info(f"Runtime: {runtime} (default; pass --runtime to change)")
             require_runtime(runtime)
             if not dev:
                 require_builder(runtime)
 
-    if on_host:
+    if launches_container:
         _check_agent(run_config.resolved_agent, build_context, bool(plugin_path))
         try:
             _ = container_run_args(load_task(run_config), runtime)
@@ -541,9 +542,8 @@ def run(
         run_id=run_config.run_id,
     )
 
-    # If we are already inside a container or should run uncontainerized, don't launch the TUI.
-    # Just execute the run and stream to websocket
-    if is_containerized() or containerized is False:
+    # Inside the container: execute the run here and stream to the websocket.
+    if not launches_container:
         from karotte.subprocess import chdir_to_workdir
 
         sanitize_paths_and_reexec()
