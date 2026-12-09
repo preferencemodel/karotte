@@ -435,6 +435,7 @@ class TestRun:
         argv, kwargs = sandbox.execs[0]
         assert "sk-secret" not in " ".join(argv)
         assert argv[-2:] == ("--config", CONFIG_PATH)
+        assert "--no-containerized" not in argv
         assert "/out" in sandbox.dirs
         env = kwargs["env"]
         assert env["KAROTTE_SANDBOX"] == "vm"

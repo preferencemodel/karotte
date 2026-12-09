@@ -361,7 +361,7 @@ It focuses on the environment itself, i.e., what runs in the sandbox, and how to
 It runs sandboxes locally or on [Modal](running/runtimes.md#modal).
 You don't need either to run at scale, though.
 A built Karotte environment is one self-contained image.
-Start it on whatever infrastructure you use, and run `karotte run --no-containerized --config run_config.json` inside it.
+Start it on whatever infrastructure you use, and run `karotte run --config run_config.json` inside it.
 What the sandbox enforces there depends on your infrastructure; see [Runtimes](running/runtimes.md).
 That's how we have already executed close to a million environment runs at Preference Model on Karotte and its predecessor.
 

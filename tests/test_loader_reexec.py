@@ -152,7 +152,7 @@ class TestEntrypointsReexecBeforeWork:
             ),
             patch("karotte.cli.run.anyio", run=MagicMock(return_value=None)),
         ):
-            run(config="{}", containerized=True, no_ui=True)
+            run(config="{}", no_ui=True)
 
         mock_reexec.assert_called_once()
         assert order and order[0] == "reexec", "must re-exec before loading the task"

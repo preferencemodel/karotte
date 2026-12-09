@@ -23,7 +23,7 @@ from karotte.mcp_servers.http_mcp_server import HttpMcpServer
 from karotte.run_helpers import (
     get_container_run_command,
     hold_prepared_env,
-    prepare_non_containerized,
+    prepare_in_process,
     prepared_sentinel_path,
     run_containerized,
 )
@@ -189,7 +189,7 @@ async def test_prepare_propagates_pre_hook_failure(
 
 
 @pytest.mark.asyncio
-async def test_prepare_non_containerized_failure_writes_no_sentinel(
+async def test_prepare_in_process_failure_writes_no_sentinel(
     characterization_mcp_server: HttpMcpServer, sample_config: EvaluationRunConfig
 ):
     """Setup failure exits (raises) without writing the readiness marker or idling."""
@@ -202,14 +202,14 @@ async def test_prepare_non_containerized_failure_writes_no_sentinel(
 
     try:
         with pytest.raises(RuntimeError, match="pre_hook boom"):
-            await prepare_non_containerized(config, _FailingTask(config))
+            await prepare_in_process(config, _FailingTask(config))
         assert not sentinel.exists()
     finally:
         sentinel.unlink(missing_ok=True)
 
 
 @pytest.mark.asyncio
-async def test_prepare_non_containerized_writes_sentinel_and_holds(
+async def test_prepare_in_process_writes_sentinel_and_holds(
     characterization_mcp_server: HttpMcpServer, sample_config: EvaluationRunConfig
 ):
     """A stale marker is removed during setup, the run-id-scoped sentinel
@@ -228,7 +228,7 @@ async def test_prepare_non_containerized_writes_sentinel_and_holds(
 
     async def _run_prepare():
         nonlocal returned
-        await prepare_non_containerized(config, task)
+        await prepare_in_process(config, task)
         returned = True
 
     def _ready() -> bool:
@@ -264,7 +264,8 @@ def test_container_command_forwards_prepare_only(sample_config: EvaluationRunCon
     command, _ = get_container_run_command(
         sample_config, "podman", dev=False, keep_container=False, prepare_only=True
     )
-    assert command.index("--prepare-only") > command.index("--no-containerized")
+    assert command.index("--prepare-only") > command.index("run")
+    assert "--no-containerized" not in command
     assert "--publish" not in command
 
     command, _ = get_container_run_command(
@@ -348,9 +349,7 @@ def test_stop_signal_ends_hold_cleanly(
     async def _interrupted_hold(_config: EvaluationRunConfig, _task: Task) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(
-        karotte.run_helpers, "prepare_non_containerized", _interrupted_hold
-    )
+    monkeypatch.setattr(karotte.run_helpers, "prepare_in_process", _interrupted_hold)
 
     hold_prepared_env(sample_config, _PrepareTask(sample_config))
 
@@ -420,8 +419,8 @@ def test_prepare_only_cli_writes_marker_holds_and_stops_on_sigterm(
     resource_dir: Path,
     unused_tcp_port_factory: Callable[[], int],
 ):
-    """End to end through the real CLI: `karotte run --config … --no-containerized
-    --prepare-only` writes the ready marker, stays alive, and exits 0 on
+    """End to end through the real CLI: `karotte run --config … --prepare-only`
+    inside a karotte image writes the ready marker, stays alive, and exits 0 on
     SIGTERM (what a pod delete or `podman stop` sends)."""
     _write_integration_env(
         tmp_path,
@@ -463,7 +462,6 @@ def test_prepare_only_cli_writes_marker_holds_and_stops_on_sigterm(
                 "run",
                 "--config",
                 str(config_file),
-                "--no-containerized",
                 "--prepare-only",
             ],
             env=env,

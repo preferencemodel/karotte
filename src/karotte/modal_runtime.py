@@ -339,7 +339,7 @@ def run_modal(
     uploads = _plan_uploads(mounts)
     packed: list[list[Path]] = []
     port = run_config.websocket_config.port
-    argv = [KAROTTE_BIN, "run", "--no-containerized", "--config", CONFIG_PATH]
+    argv = [KAROTTE_BIN, "run", "--config", CONFIG_PATH]
     relay = WebsocketRelay(port)
     sandbox = None
     try:

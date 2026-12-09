@@ -28,7 +28,7 @@ uv run karotte run --config run_config.json
    Inside it, Karotte runs itself again:
 
     ```sh
-    /root/.venv/bin/karotte run --no-containerized --config <JSON>
+    /root/.venv/bin/karotte run --config <JSON>
     ```
 
     The directory that contains `transcript_file` is mounted into the sandbox, so the transcript and the artifacts end up next to each other on your machine.
