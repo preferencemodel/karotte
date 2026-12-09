@@ -28,11 +28,9 @@ from typing import Final, Literal
 import httpx
 from loguru import logger
 
-from karotte.backend_client import read_token
+from karotte.backend_client import MODEL_TOKEN_PATH, backend_url, read_token
 
 FEDERATED_TOKEN_PREFIX: Final = "sk-ant-oat"
-
-TOKEN_PATH: Final = "/api/internal/model_token"
 
 REFRESH_MARGIN_SECONDS: Final = 10 * 60
 """Ask for a new token this long before the current one expires."""
@@ -94,7 +92,7 @@ def register(
     with _registry_lock:
         _ = _leases.setdefault(
             value,
-            _Lease(backend_uri.rstrip("/"), run_id, purpose, value, refresh_at=0),
+            _Lease(backend_uri, run_id, purpose, value, refresh_at=0),
         )
 
 
@@ -194,7 +192,7 @@ def _refresh(lease: _Lease) -> None:
 
 def _get(lease: _Lease, bearer: str) -> httpx.Response:
     return httpx.get(
-        lease.backend_uri + TOKEN_PATH,
+        backend_url(lease.backend_uri, MODEL_TOKEN_PATH),
         params={"run_id": lease.run_id, "purpose": lease.purpose},
         headers={"Authorization": f"Bearer {bearer}"},
         timeout=_REQUEST_TIMEOUT_SECONDS,

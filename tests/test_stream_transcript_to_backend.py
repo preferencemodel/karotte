@@ -23,6 +23,10 @@ from karotte.transcript_streaming.stream_transcript_to_backend import (
 )
 
 _MODULE = "karotte.backend_client"
+_BACKEND = "https://backend.example.com"
+_CREATE = f"{_BACKEND}/api/internal/create_transcript"
+_APPEND = f"{_BACKEND}/api/internal/append_transcript"
+_UPDATE_RUN_STATE = f"{_BACKEND}/api/internal/update_run_state"
 
 
 def _length_get(length: int | None) -> AsyncMock:
@@ -43,7 +47,7 @@ def make_run_config(**overrides: Any) -> EvaluationRunConfig:
         "run_id": "run_1",
         "task_id": "task_1",
         "model": "vertex_ai/test",
-        "backend_uri": "https://backend.example.com",
+        "backend_uri": _BACKEND,
     }
     defaults.update(overrides)
     return EvaluationRunConfig(**defaults)
@@ -87,11 +91,11 @@ async def test_creates_transcript_on_first_event(tmp_path: Path):
     # A new transcript (404 on length) is created, then the first event is
     # appended at seq 0, then run state is updated.
     assert mock_post.call_count == 3
-    assert mock_post.call_args_list[0].args[0] == "/api/internal/create_transcript"
+    assert mock_post.call_args_list[0].args[0] == _CREATE
     assert mock_post.call_args_list[0].kwargs["params"] == {"run_id": "run_1"}
-    assert mock_post.call_args_list[1].args[0] == "/api/internal/append_transcript"
+    assert mock_post.call_args_list[1].args[0] == _APPEND
     assert mock_post.call_args_list[1].kwargs["json"]["seq"] == 0
-    assert mock_post.call_args_list[2].args[0] == "/api/internal/update_run_state"
+    assert mock_post.call_args_list[2].args[0] == _UPDATE_RUN_STATE
 
 
 @pytest.mark.asyncio
@@ -120,11 +124,7 @@ async def test_fresh_run_numbers_events_from_zero():
             async_iter([task_started, token_usage]), config
         )
 
-    appends = [
-        c
-        for c in mock_post.call_args_list
-        if c.args[0] == "/api/internal/append_transcript"
-    ]
+    appends = [c for c in mock_post.call_args_list if c.args[0] == _APPEND]
     assert [c.kwargs["json"]["seq"] for c in appends] == [0, 1]
 
 
@@ -158,13 +158,9 @@ async def test_resume_replays_and_overwrites_from_zero():
         )
 
     paths = [c.args[0] for c in mock_post.call_args_list]
-    assert "/api/internal/create_transcript" not in paths
+    assert _CREATE not in paths
 
-    appends = [
-        c
-        for c in mock_post.call_args_list
-        if c.args[0] == "/api/internal/append_transcript"
-    ]
+    appends = [c for c in mock_post.call_args_list if c.args[0] == _APPEND]
     assert [c.kwargs["json"]["seq"] for c in appends] == [0, 1]
 
 
@@ -284,7 +280,7 @@ async def test_sends_run_state_for_task_completed():
 
     # Check the last update_run_state call has status="passed"
     last_update_call = mock_post.call_args_list[4]
-    assert last_update_call.args[0] == "/api/internal/update_run_state"
+    assert last_update_call.args[0] == _UPDATE_RUN_STATE
     assert last_update_call.kwargs["json"]["status"] == "passed"
 
 
@@ -322,7 +318,7 @@ async def test_sends_run_state_for_token_usage():
     assert mock_post.call_count == 5
 
     last_update_call = mock_post.call_args_list[4]
-    assert last_update_call.args[0] == "/api/internal/update_run_state"
+    assert last_update_call.args[0] == _UPDATE_RUN_STATE
     assert last_update_call.kwargs["json"]["input_tokens"] == 100
     assert last_update_call.kwargs["json"]["output_tokens"] == 50
     assert last_update_call.kwargs["json"]["cache_read_tokens"] == 10

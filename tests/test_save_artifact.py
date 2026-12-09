@@ -627,6 +627,30 @@ class TestArtifactUpload:
         else:
             assert "Authorization" not in presign.headers
 
+    def test_presign_url_ignores_a_trailing_slash_on_backend_uri(
+        self,
+        sample_config: EvaluationRunConfig,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        httpx_mock: HTTPXMock,
+    ):
+        monkeypatch.chdir(tmp_path)
+        config = sample_config.model_copy(
+            update={"backend_uri": "http://localhost:8000/"}
+        )
+        source_file = tmp_path / "test_file.txt"
+        source_file.write_text("test content")
+        httpx_mock.add_response(
+            method="POST",
+            url="http://localhost:8000/api/artifacts/presign",
+            json={"presigned_urls": {"test_file.txt": "https://s3.example/put"}},
+        )
+        httpx_mock.add_response(method="PUT", url="https://s3.example/put")
+
+        save_artifact(config, source_file)
+
+        assert len(httpx_mock.get_requests()) == 2
+
     def test_uploads_file_when_backend_uri_set(
         self,
         sample_config: EvaluationRunConfig,

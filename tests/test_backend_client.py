@@ -9,6 +9,7 @@ import anyio
 import httpx
 import pytest
 from loguru import logger
+from pytest_httpx import HTTPXMock
 from tenacity import stop_after_attempt
 
 from karotte import backend_client
@@ -82,7 +83,7 @@ async def test_get_transcript_length_returns_none_when_missing():
 def test_timeout_error_is_retryable():
     # anyio.fail_after raises a builtin TimeoutError, which must be retried
     # rather than crashing the run.
-    assert backend_client._is_retryable(TimeoutError())  # pyright: ignore[reportPrivateUsage]
+    assert backend_client.is_retryable(TimeoutError())
 
 
 def test_retry_budget_spans_realistic_outage():
@@ -380,3 +381,19 @@ async def test_requests_are_unauthenticated_without_a_token(
         await client.create_transcript("run_1")
         assert "Authorization" not in client._client.headers  # pyright: ignore[reportPrivateUsage]
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_requests_ignore_a_trailing_slash_on_the_base_url(
+    httpx_mock: HTTPXMock,
+):
+    httpx_mock.add_response(
+        method="POST",
+        url="http://test/prefix/api/internal/create_transcript?run_id=run_1",
+    )
+    with (
+        patch(f"{_MODULE}.read_token", return_value=None),
+        patch.object(backend_client, "_RETRY_BUDGET_SECONDS", 0.01),
+    ):
+        async with BackendClient("http://test/prefix/") as client:
+            await client.create_transcript("run_1")
