@@ -54,6 +54,11 @@ class EvaluationRunConfig(BaseModel):
     ``model``; see ``resolved_rubric_judge_model``."""
     rubric_judge_api_key: str | None = None
     """Like ``model_api_key``, for ``rubric_judge_model``."""
+    rubric_judge_models: list[str] | None = None
+    """Ordered list of rubric judge models for multi-judge grading; see
+    ``resolved_rubric_judge_models``."""
+    rubric_judge_api_keys: dict[str, str] | None = None
+    """Per-model API keys (or ``$VAR`` references) for ``rubric_judge_models``."""
     use_hints: bool = True
 
     reasoning_effort: ReasoningEffort | None = None
@@ -261,15 +266,42 @@ class EvaluationRunConfig(BaseModel):
             return "external"
         return "builtin"
 
+    @field_validator("rubric_judge_models")
+    @classmethod
+    def _valid_rubric_judge_models(cls, models: list[str] | None) -> list[str] | None:
+        if models is None:
+            return None
+        if any(not model or not model.strip() for model in models):
+            msg = "rubric_judge_models entries must be non-empty strings"
+            raise ValueError(msg)
+        return models
+
     @property
     def resolved_rubric_judge_model(self) -> str | None:
-        """``rubric_judge_model``, else the run's own model unless that is fake
-        or a training checkpoint, which can't judge."""
+        """``rubric_judge_model``, else the first entry of ``rubric_judge_models``,
+        else the run's own model unless that is fake or a training checkpoint,
+        which can't judge."""
         if self.rubric_judge_model is not None:
             return self.rubric_judge_model
+        if self.rubric_judge_models:
+            return self.rubric_judge_models[0]
         if not self.calls_model or self.is_special_training_model:
             return None
         return self.model
+
+    @property
+    def resolved_rubric_judge_models(self) -> list[str]:
+        """Ordered, deduplicated list of rubric judge models."""
+        if self.rubric_judge_models:
+            candidates = (
+                [self.rubric_judge_model, *self.rubric_judge_models]
+                if self.rubric_judge_model is not None
+                else list(self.rubric_judge_models)
+            )
+            return list(dict.fromkeys(candidates))
+        if self.resolved_rubric_judge_model is not None:
+            return [self.resolved_rubric_judge_model]
+        return []
 
     @property
     def applied_reasoning_effort(self) -> str | None:

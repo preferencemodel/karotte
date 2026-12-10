@@ -53,6 +53,27 @@ class RubricJudge(Judge):
 
     default_api_key: str | None = None
     default_model: str | None = None
+    default_models: tuple[str, ...] = ()
+    default_api_keys: dict[str, str] = {}
+
+    @classmethod
+    def api_key_for(cls, model: str) -> str | None:
+        """Configured default API key for ``model``: exact match in
+        ``default_api_keys``, then same-provider match in ``default_api_keys``,
+        then ``default_api_key`` when ``model`` shares ``default_model``'s
+        provider."""
+        if (exact := cls.default_api_keys.get(model)) is not None:
+            return exact
+        provider = spec_for(model).provider
+        for configured_model, key in cls.default_api_keys.items():
+            if spec_for(configured_model).provider == provider:
+                return key
+        if (
+            cls.default_model is not None
+            and spec_for(cls.default_model).provider == provider
+        ):
+            return cls.default_api_key
+        return None
 
     def __init__(
         self,
@@ -64,14 +85,14 @@ class RubricJudge(Judge):
         temperature: float = 0.3,
     ) -> None:
         self.rubric: Final = rubric
-        default_model = RubricJudge.default_model
-        self.model: Final = model or default_model
-        same_provider = default_model is not None and (
-            spec_for(model or default_model).provider
-            == spec_for(default_model).provider
+        target_model = (
+            model
+            or RubricJudge.default_model
+            or (RubricJudge.default_models[0] if RubricJudge.default_models else None)
         )
+        self.model: Final = target_model
         self.api_key: Final = api_key or (
-            RubricJudge.default_api_key if same_provider else None
+            RubricJudge.api_key_for(target_model) if target_model is not None else None
         )
         self.context: Final[list[RubricContext]] = context or [AnswersContext()]
         self.continue_threshold: Final = continue_threshold

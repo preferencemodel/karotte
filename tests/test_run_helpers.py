@@ -284,6 +284,69 @@ class TestApiKeyResolution:
         )
 
         assert config.rubric_judge_api_key == "sk-lit"
+        assert config.rubric_judge_api_keys is None
+
+    def test_multi_judge_resolves_per_model_keys_and_env_refs(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("CUSTOM_OPENAI_KEY", "sk-oai-custom")
+        monkeypatch.setenv("GEMINI_API_KEY", "sk-gem-env")
+
+        config = parse_config(
+            _config_json(
+                model="claude-opus-5",
+                model_api_key="sk-ant-run",
+                rubric_judge_models=[
+                    "openai/gpt-5.5",
+                    "claude-sonnet-5",
+                    "gemini/gemini-2.5-pro",
+                ],
+                rubric_judge_api_keys={"openai/gpt-5.5": "$CUSTOM_OPENAI_KEY"},
+            )
+        )
+
+        assert config.rubric_judge_api_keys == {
+            "openai/gpt-5.5": "sk-oai-custom",
+            "claude-sonnet-5": "sk-ant-run",
+            "gemini/gemini-2.5-pro": "sk-gem-env",
+        }
+        assert config.rubric_judge_api_key == "sk-oai-custom"
+
+    def test_multi_judge_uses_primary_rubric_judge_api_key_and_omits_missing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setenv("PRIMARY_KEY", "sk-primary")
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+        config = parse_config(
+            _config_json(
+                model="claude-opus-5",
+                model_api_key="sk-ant-run",
+                rubric_judge_models=["openai/gpt-5.5", "gemini/gemini-2.5-pro"],
+                rubric_judge_api_key="$PRIMARY_KEY",
+            )
+        )
+
+        assert config.rubric_judge_api_keys == {"openai/gpt-5.5": "sk-primary"}
+        assert config.rubric_judge_api_key == "sk-primary"
+
+    def test_multi_judge_warns_on_unset_key_reference(self):
+        messages, handler = _warnings()
+        try:
+            config = parse_config(
+                _config_json(
+                    model="claude-opus-5",
+                    model_api_key="sk-ant-run",
+                    rubric_judge_models=["openai/gpt-5.5", "claude-opus-5"],
+                    rubric_judge_api_keys={"openai/gpt-5.5": "$MISSING_JUDGE_KEY"},
+                )
+            )
+        finally:
+            logger.remove(handler)
+
+        assert config.rubric_judge_api_keys == {"claude-opus-5": "sk-ant-run"}
+        assert config.rubric_judge_api_key is None
+        assert any("MISSING_JUDGE_KEY" in m for m in messages)
 
 
 class TestParseConfig:

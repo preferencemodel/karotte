@@ -127,10 +127,13 @@ To grade with a different model, set `rubric_judge_model`.
 Karotte then reads its key from `rubric_judge_api_key`, or from the provider's variable in the table above.
 If that key is missing, the run still starts.
 
-A model passed to `RubricJudge(model=...)` in the task overrides both.
+For multi-judge grading, set `rubric_judge_models` to an ordered list of model ids and optionally `rubric_judge_api_keys` to a mapping of `model_id -> api_key` (or `$VAR` reference).
+Karotte resolves a key for each listed judge model (preferring `rubric_judge_api_keys[model]`, then `rubric_judge_api_key` for the primary judge, then `model_api_key` when the provider matches `model`, then the provider's key variable) and exposes them through `RubricJudge.default_models`, `RubricJudge.default_api_keys`, and `RubricJudge.api_key_for(model)`.
+
+A model passed to `RubricJudge(model=...)` in the task overrides both `rubric_judge_model` and `rubric_judge_models`.
 
 The fake model and `pt/` models can't grade.
-For those runs, set `rubric_judge_model` or pass a model to `RubricJudge` in the task.
+For those runs, set `rubric_judge_model`, `rubric_judge_models`, or pass a model to `RubricJudge` in the task.
 
 ## Reasoning effort
 

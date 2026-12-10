@@ -129,13 +129,22 @@ def _key_env_vars(config: str) -> list[str]:
         run_config = EvaluationRunConfig.model_validate(data)
     except ValidationError:
         return []
-    env_vars = [
+    raw_judge_keys = run_config.rubric_judge_api_keys or {}
+    primary = run_config.resolved_rubric_judge_model
+    env_vars: list[str | None] = [
         key_env_var(run_config.model_api_key, run_config.model),
-        key_env_var(
-            run_config.rubric_judge_api_key, run_config.resolved_rubric_judge_model
-        ),
     ]
-    return [env_var for env_var in env_vars if env_var]
+    if run_config.resolved_rubric_judge_models:
+        for judge_model in run_config.resolved_rubric_judge_models:
+            key = raw_judge_keys.get(judge_model)
+            if key is None and judge_model == primary:
+                key = run_config.rubric_judge_api_key
+            env_vars.append(key_env_var(key, judge_model))
+    else:
+        env_vars.append(key_env_var(run_config.rubric_judge_api_key, None))
+    for judge_model, key in raw_judge_keys.items():
+        env_vars.append(key_env_var(key, judge_model))
+    return list(dict.fromkeys(env_var for env_var in env_vars if env_var))
 
 
 def _export_proxy(proxy_url: str) -> None:
@@ -510,8 +519,10 @@ def run(
 
     if run_config.resolved_rubric_judge_model is not None:
         RubricJudge.default_model = run_config.resolved_rubric_judge_model
+    RubricJudge.default_models = tuple(run_config.resolved_rubric_judge_models)
     if run_config.rubric_judge_api_key is not None:
         RubricJudge.default_api_key = run_config.rubric_judge_api_key
+    RubricJudge.default_api_keys = dict(run_config.rubric_judge_api_keys or {})
     register(
         run_config.model_api_key,
         "model",
@@ -526,6 +537,16 @@ def run(
         backend_uri=run_config.backend_uri,
         run_id=run_config.run_id,
     )
+    seen_judge_keys: set[str | None] = {run_config.rubric_judge_api_key}
+    for key in (run_config.rubric_judge_api_keys or {}).values():
+        if key not in seen_judge_keys:
+            seen_judge_keys.add(key)
+            register(
+                key,
+                "judge",
+                backend_uri=run_config.backend_uri,
+                run_id=run_config.run_id,
+            )
 
     # Inside the container: execute the run here and stream to the websocket.
     if not launches_container:
