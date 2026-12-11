@@ -65,6 +65,7 @@ CATALOG_MODEL_IDS: tuple[str, ...] = (
     "openai/gpt-6-luna",
     "openai/gpt-6.1-sol",
     "openai/gpt-6.2-astra",
+    "openai/gpt-6.3-astra",
     "openai/gpt-6.2-sol",
     "openai/gpt-5.6",
     "openai/gpt-5.6-sol",

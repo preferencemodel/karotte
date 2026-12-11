@@ -79,6 +79,7 @@ class TestLitellmModel:
             ("openai/gpt-6-luna", "openai/responses/gpt-6-luna"),
             ("openai/gpt-6.1-sol", "openai/responses/gpt-6.1-sol"),
             ("openai/gpt-6.2-astra", "openai/responses/gpt-6.2-astra"),
+            ("openai/gpt-6.3-astra", "openai/responses/gpt-6.3-astra"),
             ("openai/gpt-6.2-sol", "openai/responses/gpt-6.2-sol"),
             # Muse Spark only returns reasoning summaries on the Responses API.
             ("meta/muse-wonder-1.0", "meta/responses/muse-wonder-1.0"),
@@ -106,6 +107,7 @@ class TestExtraAllowedOpenAIParams:
             ("openai/gpt-6-luna", ("reasoning_effort",)),
             ("openai/gpt-6.1-sol", ("reasoning_effort",)),
             ("openai/gpt-6.2-astra", ("reasoning_effort",)),
+            ("openai/gpt-6.3-astra", ("reasoning_effort",)),
             ("openai/gpt-6.2-sol", ("reasoning_effort",)),
             ("openai/gpt-5.6", ()),
             # litellm's cost map predates 3.8 Flash; 3.7 is in it.
@@ -159,6 +161,7 @@ class TestMaxOutputTokens:
             ("openai/gpt-6-luna", 128000),
             ("openai/gpt-6.1-sol", 128000),
             ("openai/gpt-6.2-astra", 128000),
+            ("openai/gpt-6.3-astra", 128000),
             ("openai/gpt-6.2-sol", 128000),
             ("openai/gpt-5.6", 128000),
             ("claude-fable-5-1", 128000),
@@ -206,6 +209,7 @@ class TestSamplingParams:
             ("openai/gpt-6-astra", False),
             ("openai/gpt-6.1-sol", False),
             ("openai/gpt-6.2-astra", False),
+            ("openai/gpt-6.3-astra", False),
             ("openai/gpt-6.2-sol", False),
             ("some-unknown-model", True),
         ],
@@ -242,6 +246,7 @@ class TestReasoningEffort:
             ("openai/gpt-6-luna", ("low", "max")),
             ("openai/gpt-6.1-sol", ("low", "max")),
             ("openai/gpt-6.2-astra", ("low", "max")),
+            ("openai/gpt-6.3-astra", ("low", "max")),
             ("openai/gpt-6.2-sol", ("low", "max")),
             ("openai/gpt-5.6", ("low", "max")),
             ("openai/gpt-5.6-sol", ("low", "max")),
@@ -338,6 +343,7 @@ class TestReasoningEffort:
             ("openai/gpt-6-luna", ("low", "medium", "high", "xhigh", "max")),
             ("openai/gpt-6.1-sol", ("low", "medium", "high", "xhigh", "max")),
             ("openai/gpt-6.2-astra", ("low", "medium", "high", "xhigh", "max")),
+            ("openai/gpt-6.3-astra", ("low", "medium", "high", "xhigh", "max")),
             ("openai/gpt-6.2-sol", ("low", "medium", "high", "xhigh", "max")),
             ("vertex_ai/gemini-3.1-pro-preview", ("low", "medium", "high")),
             ("vertex_ai/gemini-3.8-flash", ("low", "medium", "high")),
@@ -575,6 +581,7 @@ class TestDisplayNames:
             ("openai/gpt-6-luna", "GPT-6 Luna"),
             ("openai/gpt-6.1-sol", "GPT-6.1 Sol"),
             ("openai/gpt-6.2-astra", "GPT-6.2 Astra"),
+            ("openai/gpt-6.3-astra", "GPT-6.3 Astra"),
             ("openai/gpt-6.2-sol", "GPT-6.2 Sol"),
             ("together_ai/moonshotai/Kimi-K3", "Kimi K3"),
             ("together_ai/moonshotai/Kimi-K3.1-Pro", "Kimi K3.1 Pro"),
@@ -667,6 +674,7 @@ class TestReasoningRequest:
             ("openai/gpt-6-luna", _SUMMARIES_AND_ENCRYPTED_REASONING),
             ("openai/gpt-6.1-sol", _SUMMARIES_AND_ENCRYPTED_REASONING),
             ("openai/gpt-6.2-astra", _SUMMARIES_AND_ENCRYPTED_REASONING),
+            ("openai/gpt-6.3-astra", _SUMMARIES_AND_ENCRYPTED_REASONING),
             ("openai/gpt-6.2-sol", _SUMMARIES_AND_ENCRYPTED_REASONING),
             # litellm's string-to-Reasoning fold has no "max" branch, so every
             # model with a max level needs the summary to take the dict path.

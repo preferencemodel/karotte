@@ -204,6 +204,11 @@
     "is_special_training_model": false,
     "api_key_required": true
   },
+  "openai/gpt-6.3-astra": {
+    "resolved_agent": "builtin",
+    "is_special_training_model": false,
+    "api_key_required": true
+  },
   "openai/gpt-6.2-sol": {
     "resolved_agent": "builtin",
     "is_special_training_model": false,
