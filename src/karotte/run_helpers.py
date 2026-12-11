@@ -116,11 +116,25 @@ def _resolve_model_api_key(
     return run_config.model_copy(update={"model_api_key": value})
 
 
+def _resolve_key_ref(key: str, *, label: str) -> str | None:
+    if not key.startswith("$"):
+        return key
+    env_var = key[1:]
+    value = os.environ.get(env_var)
+    if value is None:
+        logger.warning(
+            f"The run config references {env_var!r} as {label}, but it's not set."
+        )
+    return value
+
+
 def _resolve_rubric_judge_api_key(
     run_config: EvaluationRunConfig,
 ) -> EvaluationRunConfig:
     """The run's key when the judge falls back to the run's model, else like the
     model key, but a missing key never aborts: most tasks have no rubric judge."""
+    if run_config.rubric_judge_models or run_config.rubric_judge_api_keys is not None:
+        return _resolve_rubric_judge_api_keys(run_config)
     key = run_config.rubric_judge_api_key
     model = run_config.resolved_rubric_judge_model
     if key is None and run_config.rubric_judge_model is None and model is not None:
@@ -138,6 +152,61 @@ def _resolve_rubric_judge_api_key(
             f"The run config references {env_var!r} as the rubric judge API key, but it's not set."
         )
     return run_config.model_copy(update={"rubric_judge_api_key": value})
+
+
+def _resolve_rubric_judge_api_keys(
+    run_config: EvaluationRunConfig,
+) -> EvaluationRunConfig:
+    """Resolve per-model API keys for every configured rubric judge model."""
+    primary = run_config.resolved_rubric_judge_model
+    raw_keys = run_config.rubric_judge_api_keys or {}
+    models = list(
+        dict.fromkeys([*run_config.resolved_rubric_judge_models, *raw_keys.keys()])
+    )
+    run_model_provider = spec_for(run_config.model).provider
+    run_model_key = (
+        run_config.model_api_key
+        if run_config.model_api_key is not None
+        and not run_config.model_api_key.startswith("$")
+        else None
+    )
+
+    resolved_keys: dict[str, str] = {}
+    for model in models:
+        value: str | None
+        if (raw := raw_keys.get(model)) is not None:
+            value = _resolve_key_ref(
+                raw, label=f"the rubric judge API key for {model!r}"
+            )
+        elif model == primary and run_config.rubric_judge_api_key is not None:
+            value = _resolve_key_ref(
+                run_config.rubric_judge_api_key, label="the rubric judge API key"
+            )
+        elif run_model_key is not None and (
+            model == run_config.model
+            or (
+                bool(run_model_provider)
+                and spec_for(model).provider == run_model_provider
+            )
+        ):
+            value = run_model_key
+        else:
+            env_var = api_key_env_var(model)
+            if env_var is None:
+                value = None
+            else:
+                _warn_if_guessed(model, env_var, "rubric_judge_api_keys")
+                value = os.environ.get(env_var)
+        if value is not None:
+            resolved_keys[model] = value
+
+    primary_key = resolved_keys.get(primary) if primary is not None else None
+    return run_config.model_copy(
+        update={
+            "rubric_judge_api_key": primary_key,
+            "rubric_judge_api_keys": resolved_keys,
+        }
+    )
 
 
 def _warn_if_guessed(model: str, env_var: str, field: str) -> None:

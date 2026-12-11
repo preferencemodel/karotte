@@ -385,3 +385,45 @@ def test_the_rubric_judge_retries_a_refused_token_with_a_new_one(
         _ = judge.evaluate(transcript)
 
     assert sent == ["sk-ant-oat01-a", "sk-ant-oat01-b"]
+
+
+def test_secondary_rubric_judge_in_default_api_keys_renews_federated_token(
+    httpx_mock: HTTPXMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    judge_url = URL.replace("purpose=model", "purpose=judge")
+    httpx_mock.add_response(url=judge_url, json=_token("a", NOW + 3600))
+    httpx_mock.add_response(url=judge_url, json=_token("b", NOW + 3600))
+    monkeypatch.setattr(RubricJudge, "default_model", "openai/gpt-5.5")
+    monkeypatch.setattr(
+        RubricJudge, "default_models", ("openai/gpt-5.5", "claude-haiku-5-5")
+    )
+    monkeypatch.setattr(RubricJudge, "default_api_key", "sk-oai")
+    monkeypatch.setattr(
+        RubricJudge,
+        "default_api_keys",
+        {"openai/gpt-5.5": "sk-oai", "claude-haiku-5-5": STARTED_WITH},
+    )
+    federated_token.register(STARTED_WITH, "judge", backend_uri=BACKEND, run_id="run-1")
+    sleeps: list[float] = []
+    monkeypatch.setattr("karotte.judges.rubric_judge.time.sleep", sleeps.append)
+    reply = litellm.ModelResponse(
+        choices=[{"message": {"role": "assistant", "content": "YES\nmet"}}]
+    )
+    sent: list[str] = []
+
+    def completion(**kwargs: Any) -> Any:
+        sent.append(kwargs["api_key"])
+        if len(sent) == 1:
+            raise _auth_error()
+        return reply
+
+    judge = RubricJudge(
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model="claude-haiku-5-5",
+    )
+    transcript = Transcript(run_id="run-1")
+    transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
+    with patch("litellm.completion", side_effect=completion):
+        _ = judge.evaluate(transcript)
+
+    assert sent == ["sk-ant-oat01-a", "sk-ant-oat01-b"]

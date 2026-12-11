@@ -41,6 +41,8 @@ def _response(text: str | None) -> litellm.ModelResponse:
 def reset_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(RubricJudge, "default_api_key", None)
     monkeypatch.setattr(RubricJudge, "default_model", None)
+    monkeypatch.setattr(RubricJudge, "default_models", ())
+    monkeypatch.setattr(RubricJudge, "default_api_keys", {})
 
 
 @pytest.fixture
@@ -96,6 +98,50 @@ def test_without_a_default_model_the_default_key_is_unused() -> None:
     RubricJudge.default_api_key = "sk-ant"
 
     assert RubricJudge(rubric=[], model="claude-sonnet-5").api_key is None
+
+
+def test_api_key_for_resolves_exact_same_provider_and_default_key() -> None:
+    RubricJudge.default_model = "gemini/gemini-2.5-pro"
+    RubricJudge.default_api_key = "sk-gem-default"
+    RubricJudge.default_api_keys = {
+        "openai/gpt-5.5": "sk-oai-1",
+        "openai/gpt-5-mini": "sk-oai-2",
+        "claude-opus-5": "sk-ant",
+    }
+
+    # Exact match beats same-provider match.
+    assert RubricJudge.api_key_for("openai/gpt-5-mini") == "sk-oai-2"
+    # Same-provider fallback within default_api_keys.
+    assert RubricJudge.api_key_for("openai/gpt-6-sol") == "sk-oai-1"
+    assert RubricJudge.api_key_for("claude-sonnet-5") == "sk-ant"
+    # Fallback to default_model / default_api_key when provider matches.
+    assert RubricJudge.api_key_for("gemini/gemini-2.5-flash") == "sk-gem-default"
+    # Cross-provider returns None.
+    assert RubricJudge.api_key_for("xai/grok-4.7") is None
+
+
+def test_init_uses_default_api_keys_and_default_models() -> None:
+    RubricJudge.default_models = ("openai/gpt-5.5", "claude-opus-5")
+    RubricJudge.default_api_keys = {
+        "openai/gpt-5.5": "sk-oai",
+        "claude-opus-5": "sk-ant",
+    }
+
+    primary = RubricJudge(rubric=[])
+    assert primary.model == "openai/gpt-5.5"
+    assert primary.api_key == "sk-oai"
+
+    secondary = RubricJudge(rubric=[], model="claude-opus-5")
+    assert secondary.api_key == "sk-ant"
+
+    same_provider = RubricJudge(rubric=[], model="claude-sonnet-5")
+    assert same_provider.api_key == "sk-ant"
+
+    explicit = RubricJudge(rubric=[], model="claude-opus-5", api_key="sk-override")
+    assert explicit.api_key == "sk-override"
+
+    cross_provider = RubricJudge(rubric=[], model="xai/grok-4.7")
+    assert cross_provider.api_key is None
 
 
 def test_no_api_key_leaves_it_to_litellm(
