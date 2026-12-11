@@ -1197,6 +1197,28 @@
       }
     }
   },
+  "openai/gpt-6.3-astra": {
+    "None": {
+      "sent_by_karotte": {},
+      "mapped_by_litellm": {}
+    },
+    "min": {
+      "sent_by_karotte": {
+        "reasoning_effort": "low"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "low"
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "reasoning_effort": "max"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "max"
+      }
+    }
+  },
   "openai/gpt-6.2-sol": {
     "None": {
       "sent_by_karotte": {},

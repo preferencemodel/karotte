@@ -269,6 +269,14 @@
     },
     "key_env": "OPENAI_API_KEY"
   },
+  "openai/gpt-6.3-astra": {
+    "provider": "openai",
+    "model": "gpt-6.3-astra",
+    "env": {
+      "OPENAI_API_KEY": "test_key"
+    },
+    "key_env": "OPENAI_API_KEY"
+  },
   "openai/gpt-6.2-sol": {
     "provider": "openai",
     "model": "gpt-6.2-sol",

@@ -368,6 +368,15 @@
       "the criterion is met"
     ]
   },
+  "openai/gpt-6.3-astra": {
+    "model": "openai/responses/gpt-6.3-astra",
+    "max_tokens": 32000,
+    "temperature": "<omitted>",
+    "parsed": [
+      true,
+      "the criterion is met"
+    ]
+  },
   "openai/gpt-6.2-sol": {
     "model": "openai/responses/gpt-6.2-sol",
     "max_tokens": 32000,

@@ -210,6 +210,7 @@ _EXTRA_ALLOWED_OPENAI_PARAMS: dict[str, tuple[str, ...]] = dict.fromkeys(
         "gpt-6-luna",
         "gpt-6.1-sol",
         "gpt-6.2-astra",
+        "gpt-6.3-astra",
         "gpt-6.2-sol",
         "DeepSeek-V4-Pro-0813",
         "GLM-5.3",
