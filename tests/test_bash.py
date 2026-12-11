@@ -3,6 +3,7 @@ import json
 import os
 import pwd
 import signal
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -1174,6 +1175,22 @@ python3 /tmp/script.py
 """,
             id="malformed-heredoc-with-indented-body",
         ),
+        # Cut off before the closing delimiter, as when the model's tool-call
+        # arguments are truncated.
+        pytest.param(
+            """python3 - << 'EOF'
+import numpy as np
+x = np.zeros(3)
+""",
+            id="truncated-heredoc",
+        ),
+        pytest.param(
+            """python3 - << 'EOF'
+print(1)
+EOF; echo done
+""",
+            id="heredoc-delimiter-followed-by-command",
+        ),
     ],
 )
 async def test_transcript_bash_call_does_not_hang(bash_tool: bash, command: str):
@@ -1188,6 +1205,39 @@ async def test_transcript_bash_call_does_not_hang(bash_tool: bash, command: str)
         f"command hung and was interrupted by the timeout after {elapsed:.1f}s:\n"
         f"{command!r}"
     )
+
+
+@pytest.mark.asyncio
+async def test_unterminated_heredoc_is_reported(bash_tool: bash):
+    result = await bash_tool(
+        command="cat > /tmp/x.py << 'EOF'\nprint(1)\n",
+        timeout_s=_TRANSCRIPT_HARNESS_TIMEOUT_S,
+    )
+    parsed = _parse_result(result)
+
+    assert "here-document" in str(parsed.get("stderr", "")), parsed
+    assert parsed["exit_code"] == 2
+
+
+@pytest.mark.asyncio
+async def test_unterminated_heredoc_is_reported_under_translated_locale(
+    bash_tool: bash, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LANGUAGE", "de")
+    command = "cat > /tmp/x.py << 'EOF'\nprint(1)"
+    probe = subprocess.run(
+        [*_BashSession._command, "-n", "-c", command],  # pyright: ignore[reportPrivateUsage]
+        capture_output=True,
+        text=True,
+    )
+    if "here-document" in probe.stderr:
+        pytest.skip("this bash does not translate its warnings")
+
+    result = await bash_tool(command=command, timeout_s=_TRANSCRIPT_HARNESS_TIMEOUT_S)
+    parsed = _parse_result(result)
+
+    assert parsed["exit_code"] == 2, parsed
 
 
 @pytest.mark.asyncio
