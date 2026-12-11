@@ -658,6 +658,8 @@ class _BashSession:
         forward the session's last-observed values to keep the check in sync.
         """
         env = os.environ.copy()
+        # The heredoc check below matches bash's untranslated warning.
+        env["LC_ALL"] = "C"
         if self._bashopts is not None:
             env["BASHOPTS"] = self._bashopts
         if self._shellopts is not None:
@@ -673,9 +675,12 @@ class _BashSession:
             env=env,
         )
         _, stderr = await proc.communicate()
-        if proc.returncode == 0:
+        message = stderr.decode("utf-8", errors="replace").strip()
+        # bash only warns about a heredoc whose delimiter never comes, but in the
+        # session it would read the exit marker and every later command.
+        if proc.returncode == 0 and "here-document" not in message:
             return None
-        return stderr.decode("utf-8", errors="replace").strip()
+        return message
 
     def _epilogue(self) -> str:
         """Shell lines appended after every command to emit the exit marker.
