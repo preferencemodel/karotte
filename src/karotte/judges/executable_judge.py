@@ -4,6 +4,7 @@ import json
 import math
 import os
 import select
+import shlex
 import signal
 import subprocess
 import sys
@@ -132,10 +133,10 @@ class ExecutableJudge(Judge):
                 return Scoring(score, metadata, continue_task)
 
             try:
-                score, metadata = _read_results(self.subprocess_run_args[-1])
-            except (OSError, KeyError, ValueError, OverflowError) as e:
-                # ValueError covers invalid JSON and UnicodeDecodeError too;
-                # OverflowError is an integer score too large for a float.
+                with open(self.subprocess_run_args[-1]) as f:
+                    results = json.load(f)
+                score, metadata = _check_results(results, self.subprocess_run_args)
+            except (json.JSONDecodeError, UnicodeDecodeError, OSError, KeyError) as e:
                 score = 0
                 metadata = {"json_read_error": str(e)}
                 continue_task = False
@@ -146,24 +147,34 @@ class ExecutableJudge(Judge):
             return Scoring(score, metadata, continue_task)
 
 
-def _read_results(path: str) -> tuple[float, dict[str, str]]:
-    """The score and stringified metadata the scoring script wrote to ``path``.
+def _check_results(results: object, args: list[str]) -> tuple[float, dict[str, str]]:
+    """The score and stringified metadata from a scoring script's result.
 
-    Raises ValueError unless the file holds ``{"score": <finite number>,
-    "metadata": {...}}``: ``json.load`` accepts ``NaN`` and ``Infinity``, and a
-    score like that would pass through as the step's score.
+    Raises ValueError, naming the script, unless ``results`` is
+    ``{"score": <finite number>, "metadata": {...}}``. A result like that is a
+    bug in the scoring script, so it fails the run rather than scoring 0.
+    ``json.load`` accepts ``NaN`` and ``Infinity``, so the score is checked too.
     """
-    with open(path) as f:
-        results = json.load(f)
-    if not isinstance(results, dict):
-        raise ValueError(f"expected a JSON object, got {type(results).__name__}")
-    score, metadata = results["score"], results["metadata"]
-    if not isinstance(score, int | float) or not math.isfinite(score):
-        raise ValueError(f"score must be a finite number, got {score!r}")
-    if not isinstance(metadata, dict):
-        raise ValueError(
-            f"metadata must be a JSON object, got {type(metadata).__name__}"
+
+    def invalid(problem: str) -> ValueError:
+        return ValueError(
+            f"Scoring script {shlex.join(args[:-1])} wrote an invalid result"
+            + f" to {os.path.basename(args[-1])}: {problem}"
         )
+
+    if not isinstance(results, dict):
+        raise invalid(f"expected a JSON object, got {type(results).__name__}")
+    score, metadata = results["score"], results["metadata"]
+    if not isinstance(score, int | float):
+        raise invalid(f"score must be a number, got {score!r}")
+    try:
+        finite = math.isfinite(score)
+    except OverflowError:  # an integer too large for a float
+        finite = False
+    if not finite:
+        raise invalid(f"score must be a finite number, got {score!r:.50}")
+    if not isinstance(metadata, dict):
+        raise invalid(f"metadata must be a JSON object, got {type(metadata).__name__}")
     return score, {k: str(v) for k, v in metadata.items()}
 
 
