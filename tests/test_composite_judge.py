@@ -1,11 +1,24 @@
 import re
+from typing import override
 
 import pytest
 
 from karotte.judges._composite_judge import AndJudge, OrJudge
+from karotte.judges.judge import Judge
 from karotte.judges.regex_judge import RegexJudge
 from karotte.schemas.chat import Message
+from karotte.schemas.scoring import Metadata, Scoring
 from karotte.schemas.transcript import MessageAddedEvent, Transcript
+from karotte.truncation import sanitize_metadata
+
+
+class _Report(Judge):
+    def __init__(self, **metadata: object) -> None:
+        self.metadata: Metadata = metadata
+
+    @override
+    def evaluate(self, transcript: Transcript) -> Scoring:
+        return Scoring(1.0, self.metadata, True)
 
 
 def _passing() -> RegexJudge:
@@ -195,6 +208,49 @@ class TestFlattening:
 
 
 class TestTreeFormat:
+    def test_large_values_shared_across_nested_judges(
+        self, transcript: Transcript
+    ) -> None:
+        context = "x" * 600_000
+        first = _Report(context=context)
+        second = _Report(context=context, stdout="one\ntwo\nthree\nfour")
+        judge = (first | _Report(skipped="z" * 500)) & second & first
+
+        metadata = judge.evaluate(transcript).metadata
+        sanitize_metadata(metadata)
+
+        assert list(metadata) == ["judges", "detail_1"]
+        assert metadata["detail_1"] == context
+        tree = metadata["judges"]
+        assert tree.count("→ detail_1 (600,000 chars)") == 3
+        assert "stdout: one\n│     two\n│     three\n│     four" in tree
+        assert "(not evaluated)" in tree
+        assert "truncated" not in tree
+        assert first.metadata == {"context": context}
+
+    def test_short_multiline_values_preserve_branches(
+        self, transcript: Transcript
+    ) -> None:
+        judge = _Report(judges="custom", reason="first\nsecond", count=2) & _Report()
+        metadata = judge.evaluate(transcript).metadata
+
+        assert list(metadata) == ["judges"]
+        assert (
+            "│  ├─ judges: custom\n│  ├─ reason: first\n│  │  second\n│  └─ count: 2"
+            in metadata["judges"]
+        )
+
+    def test_inline_limit(self, transcript: Transcript) -> None:
+        error = "Missing column\n" + "c" * 200
+        judge = _Report(a="a" * 200, b="b" * 201) & _Report(error=error)
+        metadata = judge.evaluate(transcript).metadata
+
+        assert "a" * 200 in metadata["judges"]
+        assert f"b: {'b' * 60}… → detail_1 (201 chars)" in metadata["judges"]
+        assert "error: Missing column… → detail_2" in metadata["judges"]
+        assert metadata["detail_1"] == "b" * 201
+        assert metadata["detail_2"] == error
+
     def test_nested_composite_not_duplicated(self, transcript: Transcript) -> None:
         """Nested composite judges should not have their name printed twice."""
         judge_a = _passing()

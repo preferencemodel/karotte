@@ -10,6 +10,7 @@ import litellm
 import litellm.exceptions
 import pytest
 
+from karotte.judges.always_pass_judge import AlwaysPassJudge
 from karotte.judges.rubric_context import (
     AnswersContext,
     FileContext,
@@ -811,6 +812,52 @@ def test_context_included_in_metadata(
 
     assert "context" in scoring.metadata
     assert "42" in scoring.metadata["context"]
+
+
+def test_omit_context_only_affects_metadata(
+    transcript: Transcript, mock_completion: MagicMock
+) -> None:
+    judge = RubricJudge(
+        rubric=[{"criterion": "Is it correct?", "weight": 1.0}],
+        model="claude-sonnet-4-20250514",
+        api_key="test-key",
+        include_context=False,
+    )
+    transcript.events.append(AnswersSubmittedEvent(answers={"response": "42"}))
+
+    scoring = judge.evaluate(transcript)
+
+    assert "response: 42" in mock_completion.call_args.kwargs["messages"][0]["content"]
+    assert scoring.score == 1.0
+    assert scoring.continue_task
+    assert scoring.metadata == {
+        "criterion_0_Is it correct?": "✓: Criterion is met.",
+        "final_score": "1.0",
+        "pass_threshold": "> 0.0",
+    }
+
+
+def test_composite_keeps_verdicts_inline(
+    transcript: Transcript, mock_completion: MagicMock
+) -> None:
+    reason = "Detailed explanation. " * 20
+    mock_completion.side_effect = [
+        _response("YES\n" + reason),
+        _response("NO\n" + reason),
+    ]
+    transcript.events.append(AnswersSubmittedEvent(answers={"response": "42"}))
+    judge = RubricJudge(
+        rubric=[{"criterion": name, "weight": 1.0} for name in ("Correct", "Complete")],
+        model="claude-sonnet-4-20250514",
+        api_key="test-key",
+    )
+
+    metadata = (judge & AlwaysPassJudge()).evaluate(transcript).metadata
+
+    assert "criterion_0_Correct: ✓: Detailed explanation." in metadata["judges"]
+    assert "criterion_1_Complete: ✗: Detailed explanation." in metadata["judges"]
+    assert metadata["detail_1"] == "✓: " + reason.strip()
+    assert metadata["detail_2"] == "✗: " + reason.strip()
 
 
 def test_empty_context_returns_error(

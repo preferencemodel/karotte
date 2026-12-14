@@ -49,6 +49,8 @@ class RubricJudge(Judge):
                  Defaults to [AnswersContext()].
         continue_threshold: Score threshold for continuing the task. Defaults to 0.0.
         temperature: Temperature for LLM generation. Defaults to 0.3.
+        include_context: Defaults to True. False omits only the "context" metadata
+            entry. The model still receives the full context.
     """
 
     default_api_key: str | None = None
@@ -62,6 +64,8 @@ class RubricJudge(Judge):
         context: list[RubricContext] | None = None,
         continue_threshold: float = 0.0,
         temperature: float = 0.3,
+        *,
+        include_context: bool = True,
     ) -> None:
         self.rubric: Final = rubric
         default_model = RubricJudge.default_model
@@ -76,6 +80,7 @@ class RubricJudge(Judge):
         self.context: Final[list[RubricContext]] = context or [AnswersContext()]
         self.continue_threshold: Final = continue_threshold
         self.temperature: Final = temperature
+        self.include_context: Final = include_context
 
     def render_context(self, transcript: Transcript) -> str:
         """The content the criteria are judged against: every context provider's
@@ -115,8 +120,8 @@ class RubricJudge(Judge):
             else:
                 metadata[criterion_key] = f"✗: {reasoning}"
 
-        # Store final score and context
-        metadata["context"] = context_text
+        if self.include_context:
+            metadata["context"] = context_text
         metadata["final_score"] = str(total_score)
         metadata["pass_threshold"] = f"> {self.continue_threshold}"
 
