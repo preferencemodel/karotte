@@ -8,81 +8,42 @@ from karotte.judges.judge import Judge
 from karotte.schemas.scoring import Scoring
 from karotte.schemas.transcript import Transcript
 
+_MAX_INLINE_CHARS = 200
+_PREVIEW_CHARS = 60
+
 
 class _ShortCircuitMode(Enum):
     AND = "AND"  # short-circuit on failure
     OR = "OR"  # short-circuit on success
 
 
-def _format_judges_tree(
-    root_type: str, results: list[dict[str, Any]], score: float, continue_task: bool
-) -> str:
-    """Format judge results as a tree structure."""
-    icon = "✔ " if continue_task else "❗"
-    lines: list[str] = [f"{icon} {root_type} (score: {score})", "│"]
-
-    for i, result in enumerate(results):
-        is_last = i == len(results) - 1
-        prefix = "└─ " if is_last else "├─ "
-        child_prefix = "   " if is_last else "│  "
-
-        if result["evaluated"]:
-            icon = "✔ " if result["continue_task"] else "❗"
-            line = f"{prefix}{icon} {result['type']} (score: {result['score']})"
-        else:
-            line = f"{prefix}⊘  {result['type']} (not evaluated)"
-
-        lines.append(line)
-
-        has_children = False
-        if result["evaluated"] and result.get("metadata"):
-            metadata = result["metadata"]
-
-            # Check if metadata is from a nested composite judge
-            if (
-                isinstance(metadata, dict)
-                and "judges" in metadata
-                and isinstance(metadata["judges"], str)
-            ):
-                # Nested composite: judges is already a formatted string
-                # Skip the first line (root type) since we already printed it
-                # Also skip the second line (empty line after root) since we add our own
-                nested_lines = metadata["judges"].splitlines()[2:]
-                if nested_lines:
-                    # Add spacing line before first child
-                    lines.append(child_prefix + "│")
-                    for nested_line in nested_lines:
-                        lines.append(f"{child_prefix}{nested_line}")
-                    has_children = True
-            else:
-                # Regular metadata: format as tree entries
-                metadata_lines = _format_metadata_tree(metadata, child_prefix)
-                if metadata_lines:
-                    lines.extend(metadata_lines)
-                    has_children = True
-
-        # Add spacing line after nested content if not the last item
-        if has_children and not is_last:
-            lines.append(child_prefix.rstrip())
-
-    return "\n".join(lines)
+def _heading(name: str, scoring: Scoring) -> str:
+    icon = "✔ " if scoring.continue_task else "❗"
+    return f"{icon} {name} (score: {scoring.score})"
 
 
-def _format_metadata_tree(metadata: Any, prefix: str) -> list[str]:
-    """Format metadata as tree entries under a judge."""
+def _format_metadata_tree(
+    metadata: Any, prefix: str, details: dict[str, str]
+) -> list[str]:
     if not metadata:
         return []
-
     if not isinstance(metadata, dict):
-        return [f"{prefix}└─ metadata: {_format_value(metadata)}"]
+        metadata = {"metadata": metadata}
 
     lines: list[str] = []
-    items = list(metadata.items())
+    for index, (key, value) in enumerate(metadata.items()):
+        last = index == len(metadata) - 1
+        branch = "└─ " if last else "├─ "
+        text = _format_value(value)
+        if len(text) > _MAX_INLINE_CHARS:
+            ref = details.setdefault(text, f"detail_{len(details) + 1}")
+            preview = text[:_PREVIEW_CHARS].splitlines()[0].rstrip()
+            text = f"{preview}… → {ref} ({len(text):,} chars)"
 
-    for i, (key, value) in enumerate(items):
-        is_last = i == len(items) - 1
-        item_prefix = "└─ " if is_last else "├─ "
-        lines.append(f"{prefix}{item_prefix}{key}: {_format_value(value)}")
+        first, *rest = f"{key}: {text}".splitlines()
+        lines.append(f"{prefix}{branch}{first}")
+        indent = "   " if last else "│  "
+        lines.extend(f"{prefix}{indent}{line}" for line in rest)
 
     return lines
 
@@ -114,58 +75,47 @@ class _CompositeJudge(Judge):
 
     @override
     def evaluate(self, transcript: Transcript) -> Scoring:
-        results: list[dict[str, Any]] = []
+        details: dict[str, str] = {}
+        scoring, lines = self._evaluate(transcript, "", details)
+        tree = "\n".join([_heading(self._display_name, scoring), *lines])
+        metadata = {"judges": tree}
+        metadata.update({ref: text for text, ref in details.items()})
+        return Scoring(scoring.score, metadata, scoring.continue_task)
+
+    def _evaluate(
+        self, transcript: Transcript, prefix: str, details: dict[str, str]
+    ) -> tuple[Scoring, list[str]]:
+        lines = [prefix + "│"]
         scoring: Scoring | None = None
-
+        stop = False
         for i, judge in enumerate(self.judges):
-            scoring = judge.evaluate(transcript)
-            display_name = getattr(judge, "_display_name", type(judge).__name__)
-            results.append(
-                {
-                    "type": display_name,
-                    "evaluated": True,
-                    "score": scoring.score,
-                    "metadata": scoring.metadata,
-                    "continue_task": scoring.continue_task,
-                }
-            )
+            last = i == len(self.judges) - 1
+            branch = prefix + ("└─ " if last else "├─ ")
+            child_prefix = prefix + ("   " if last else "│  ")
+            name = getattr(judge, "_display_name", type(judge).__name__)
+            if stop:
+                lines.append(f"{branch}⊘  {name} (not evaluated)")
+                continue
 
-            should_short_circuit = (
+            if isinstance(judge, _CompositeJudge):
+                scoring, children = judge._evaluate(transcript, child_prefix, details)
+            else:
+                scoring = judge.evaluate(transcript)
+                children = _format_metadata_tree(
+                    scoring.metadata, child_prefix, details
+                )
+
+            lines.append(branch + _heading(name, scoring))
+            lines.extend(children)
+            if children and not last:
+                lines.append(child_prefix.rstrip())
+
+            stop = (
                 scoring.continue_task is False and self._mode == _ShortCircuitMode.AND
             ) or (scoring.continue_task is True and self._mode == _ShortCircuitMode.OR)
 
-            if should_short_circuit:
-                for remaining in self.judges[i + 1 :]:
-                    remaining_name = getattr(
-                        remaining, "_display_name", type(remaining).__name__
-                    )
-                    results.append({"type": remaining_name, "evaluated": False})
-                return Scoring(
-                    score=scoring.score,
-                    metadata={
-                        "judges": _format_judges_tree(
-                            self._display_name,
-                            results,
-                            scoring.score,
-                            scoring.continue_task,
-                        ),
-                    },
-                    continue_task=scoring.continue_task,
-                )
-
         assert scoring is not None
-        return Scoring(
-            score=scoring.score,
-            metadata={
-                "judges": _format_judges_tree(
-                    self._display_name,
-                    results,
-                    scoring.score,
-                    scoring.continue_task,
-                ),
-            },
-            continue_task=scoring.continue_task,
-        )
+        return scoring, lines
 
 
 @final
