@@ -71,15 +71,15 @@ class TranscriptContext(RubricContext):
     Args:
         tool: If set, only include tool calls. Use a specific name to filter
               by tool, or "*" to include all tool calls.
-        last: If set, only include the last N matching items.
+        last: If set, only include the last N matching items. Must be at least 1.
     """
 
     tool: str | None = None
     last: int | None = None
 
     def __post_init__(self) -> None:
-        if self.last is not None and self.last < 0:
-            raise ValueError(f"last must not be negative, got {self.last}")
+        if self.last is not None and self.last < 1:
+            raise ValueError(f"last must be at least 1, got {self.last}")
 
     def render(self, transcript: Transcript) -> str:
         if self.tool is not None:
@@ -89,8 +89,7 @@ class TranscriptContext(RubricContext):
     def _render_messages(self, transcript: Transcript) -> str:
         messages = transcript.messages
         if self.last is not None:
-            # Not `[-self.last :]`: -0 is 0, so last=0 would keep everything.
-            messages = messages[max(len(messages) - self.last, 0) :]
+            messages = messages[-self.last :]
         if not messages:
             return ""
         parts: list[str] = []
@@ -115,7 +114,7 @@ class TranscriptContext(RubricContext):
                     pairs.append((started.pop(event.tool_call_id), event))
 
         if self.last is not None:
-            pairs = pairs[max(len(pairs) - self.last, 0) :]
+            pairs = pairs[-self.last :]
 
         if not pairs:
             return ""
