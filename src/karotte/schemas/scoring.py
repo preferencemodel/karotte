@@ -19,8 +19,14 @@ class Scoring:
     def __post_init__(self) -> None:
         # JSON serialization turns non-finite floats into null.
         try:
-            finite = math.isfinite(self.score)
-        except OverflowError:
-            finite = False
-        if not finite:
-            raise ValueError("The score must be representable as a finite float")
+            if math.isfinite(self.score):
+                return
+        except OverflowError as exc:
+            raise ValueError(
+                "Expected a finite score, but the value is too large for a float"
+            ) from exc
+        except TypeError as exc:
+            raise ValueError(
+                f"Expected a finite score, got {type(self.score).__name__}"
+            ) from exc
+        raise ValueError(f"Expected a finite score, got {self.score!r}")

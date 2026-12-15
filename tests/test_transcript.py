@@ -20,10 +20,22 @@ from karotte.schemas.transcript import (
 )
 
 
-@pytest.mark.parametrize("score", [float("nan"), float("inf"), -float("inf"), 10**400])
-def test_unrepresentable_score_is_rejected_before_serialization(score: float) -> None:
-    with pytest.raises(ValueError, match="finite"):
-        Scoring(score, {}, True)
+@pytest.mark.parametrize(
+    ("score", "problem"),
+    [
+        (float("nan"), "got nan"),
+        (float("inf"), "got inf"),
+        (-float("inf"), "got -inf"),
+        (10**400, "too large"),
+        (None, "got NoneType"),
+        ("1", "got str"),
+    ],
+)
+def test_unrepresentable_score_is_rejected_before_serialization(
+    score: object, problem: str
+) -> None:
+    with pytest.raises(ValueError, match=f"finite.*{problem}"):
+        Scoring(score, {}, True)  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("score", [-2, 0.0, 1.75])
