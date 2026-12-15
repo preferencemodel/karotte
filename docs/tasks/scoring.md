@@ -15,6 +15,9 @@ from karotte.schemas.scoring import Scoring
 Scoring(score=1.0, metadata={"answer": "42"}, continue_task=True)
 ```
 
+A score can be negative or greater than 1.
+`Scoring` raises `ValueError` if the score cannot be represented as a finite float.
+
 The run's score is the score of the last step that was scored.
 
 ## Built-in judges
