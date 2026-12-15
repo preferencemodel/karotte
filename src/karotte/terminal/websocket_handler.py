@@ -6,6 +6,8 @@ import anyio
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from karotte.schemas.websocket_config import MAX_EVENT_BYTES
+
 
 async def listen_to_websocket(
     address: str,
@@ -23,7 +25,7 @@ async def listen_to_websocket(
 
     while True:
         try:
-            async with websockets.connect(url) as websocket:
+            async with websockets.connect(url, max_size=MAX_EVENT_BYTES) as websocket:
                 if status_callback:
                     status_callback("connected")
 

@@ -26,6 +26,7 @@ from karotte.hardware import vm_size
 from karotte.load_tasks import load_task
 from karotte.runtime import Launch, RunStartError, RuntimeBackend
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
+from karotte.schemas.websocket_config import MAX_EVENT_BYTES
 from karotte.staged_mounts import (
     STAGED_MOUNTS_DIR,
     STAGED_MOUNTS_ENV_VAR,
@@ -282,7 +283,9 @@ class WebsocketRelay:
         while not self._stop.is_set():
             try:
                 upstream = await websockets.connect(
-                    url + client.request.path, additional_headers=headers
+                    url + client.request.path,
+                    additional_headers=headers,
+                    max_size=MAX_EVENT_BYTES,
                 )
             except (OSError, websockets.InvalidHandshake):
                 await asyncio.sleep(_RELAY_RETRY_SECONDS)
