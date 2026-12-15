@@ -445,3 +445,51 @@ def test_does_not_hand_the_script_its_stdin(
 
     assert evaluation.score == 1
     assert "''" in evaluation.metadata["stdout"]
+
+
+@pytest.mark.parametrize(
+    ("result", "problem"),
+    [
+        ('{"score": NaN, "metadata": {}}', "score must be a finite number, got nan"),
+        ('{"score": Infinity, "metadata": {}}', "score must be a finite number"),
+        ('{"score": null, "metadata": {}}', "score must be a number, got None"),
+        ('{"score": "1", "metadata": {}}', "score must be a number, got '1'"),
+        ('{"score": 1, "metadata": null}', "metadata must be a JSON object"),
+        ('[{"score": 1, "metadata": {}}]', "expected a JSON object, got list"),
+        ('{"score": 1' + "0" * 400 + ', "metadata": {}}', "score must be a finite"),
+    ],
+)
+def test_malformed_result_raises(
+    tmp_path: Path, transcript: Transcript, result: str, problem: str
+) -> None:
+    script = tmp_path / "scoring_script.py"
+    script.write_text(f"import sys\nopen(sys.argv[-1], 'w').write({result!r})\n")
+    executable_judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), "score_output.json"]
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        executable_judge.evaluate(transcript)
+    message = str(excinfo.value)
+    assert str(script) in message
+    assert "score_output.json" in message
+    assert problem in message
+
+
+@pytest.mark.parametrize("score", [0.5, 1, True])
+def test_well_formed_result_keeps_its_score(
+    tmp_path: Path, transcript: Transcript, score: float
+) -> None:
+    script = tmp_path / "scoring_script.py"
+    script.write_text(
+        "import json, sys\n"
+        + f"json.dump({{'score': {score!r}, 'metadata': {{'n': 1}}}}, open(sys.argv[-1], 'w'))\n"
+    )
+    executable_judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), "score_output.json"]
+    )
+
+    evaluation = executable_judge.evaluate(transcript)
+    assert evaluation.score == score
+    assert evaluation.continue_task
+    assert evaluation.metadata["n"] == "1"
