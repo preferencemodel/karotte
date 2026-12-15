@@ -103,11 +103,20 @@ RubricJudge(
 Each criterion is one LLM call that answers YES or NO with a short reason.
 The reasons go into the metadata.
 
-The `context` providers decide what the LLM sees.
-Their output is joined with blank lines:
+Pass at least one provider in `context` to choose what the LLM sees.
+Omitting `context` or passing an empty list raises `ValueError` when you construct the judge.
+Use `context=[TranscriptContext()]` to grade messages or `FileContext` to grade saved files.
+
+If you relied on the previous default, pass `context=[AnswersContext()]` explicitly.
+This requires an integration that records `AnswersSubmittedEvent`.
+The built-in agents record messages without submitting answers.
+
+Karotte joins the providers' output with blank lines.
+If all providers return empty text, the judge scores 0 without calling the LLM.
 
 | Provider                         | Renders                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `AnswersContext(key=None)`       | Answers from `AnswersSubmittedEvent`, optionally for one key. A missing answer renders as empty text.       |
 | `FileContext(paths)`             | The content of each file. A file that can't be read shows up as an error line.                             |
 | `TranscriptContext()`            | Every message, as `[role]: content`. `last=n` keeps the last `n`.                                          |
 | `TranscriptContext(tool="bash")` | Calls to one tool with their arguments and results; `tool="*"` for all tools. `last=n` keeps the last `n`. |
