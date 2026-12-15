@@ -176,6 +176,17 @@ def test_v2_does_not_move_the_harness_when_the_group_is_empty(tmp_path: Path) ->
         ("0::/karotte_harness/karotte_harness\n", ""),
         ("0::/some/pod\n", "some/pod"),
         ("0::/some/pod/karotte_harness\n", "some/pod"),
+        ("0::/system.slice/foo:bar.service\n", "system.slice/foo:bar.service"),
+        ("0::/some/pod:1:2/unit\n", "some/pod:1:2/unit"),
+        ("0::/some/pod:1:2/karotte_harness\n", "some/pod:1:2"),
+        (
+            "12:memory:/legacy:grp\n1:name=systemd:/legacy:grp\n"
+            + "0::/system.slice/foo:bar.service\n",
+            "system.slice/foo:bar.service",
+        ),
+        ("1:name=systemd:/legacy:grp\n", ""),
+        ("0:/no/controller/field\n", ""),
+        ("garbage\n", ""),
     ],
 )
 def test_own_cgroup_dir_steps_out_of_the_harness_leaf(
