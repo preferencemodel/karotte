@@ -7,8 +7,41 @@ import anyio
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
+from karotte.modal_runtime import WebsocketRelay
+from karotte.schemas.scoring import Scoring
+from karotte.schemas.transcript import ScoringEvent, TaskCompletedEvent
 from karotte.terminal.websocket_handler import listen_to_websocket
 from tests.conftest import find_free_port
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via_relay", [False, True])
+async def test_large_score_and_completion_reach_the_terminal(via_relay: bool) -> None:
+    metadata = {"detail_1": "a" * 600_000, "detail_2": "b" * 600_000}
+    score = ScoringEvent(scoring=Scoring(1.0, metadata, True)).model_dump_json()
+    done = TaskCompletedEvent(status="passed").model_dump_json()
+
+    async def handler(websocket: ServerConnection) -> None:
+        await websocket.send(score)
+        await websocket.send(done)
+
+    port = find_free_port()
+    events: deque[str] = deque()
+    async with serve(handler, "127.0.0.1", port):
+        relay = WebsocketRelay(find_free_port()) if via_relay else None
+        try:
+            if relay:
+                relay.connect_to(f"http://127.0.0.1:{port}", "token")
+                port = relay.port
+            async with asyncio.timeout(10):
+                await listen_to_websocket(f"127.0.0.1:{port}", events, anyio.Event())
+        finally:
+            if relay:
+                relay.close()
+
+    assert len(events) == 2
+    assert events[0] == score
+    assert events[1] == done
 
 
 @pytest.mark.asyncio
