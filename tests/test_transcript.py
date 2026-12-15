@@ -3,6 +3,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 from pydantic import TypeAdapter, ValidationError
 
 from karotte.schemas.chat import Message
+from karotte.schemas.scoring import Scoring
 from karotte.schemas.transcript import (
     AnswersSubmittedEvent,
     ContextCompactedEvent,
@@ -10,12 +11,37 @@ from karotte.schemas.transcript import (
     Event,
     MessageAddedEvent,
     MetadataEvent,
+    ScoringEvent,
     TaskPreHookCompletedEvent,
     TokenUsageEvent,
     ToolCallCompletedEvent,
     Transcript,
     UnknownEvent,
 )
+
+
+@pytest.mark.parametrize(
+    ("score", "problem"),
+    [
+        (float("nan"), "got nan"),
+        (float("inf"), "got inf"),
+        (-float("inf"), "got -inf"),
+        (10**400, "too large"),
+        (None, "got NoneType"),
+        ("1", "got str"),
+    ],
+)
+def test_unrepresentable_score_is_rejected_before_serialization(
+    score: object, problem: str
+) -> None:
+    with pytest.raises(ValueError, match=f"finite.*{problem}"):
+        Scoring(score, {}, True)  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("score", [-2, 0.0, 1.75])
+def test_finite_scores_round_trip(score: float) -> None:
+    event = ScoringEvent(scoring=Scoring(score, {}, True))
+    assert ScoringEvent.model_validate_json(event.model_dump_json()) == event
 
 
 def test_retrieving_messages():
