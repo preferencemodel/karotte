@@ -311,6 +311,27 @@ def test_returns_when_the_script_exits_but_its_child_holds_the_pipes(
     assert "tested" in evaluation.metadata["stdout"]
 
 
+def test_invalid_bytes_in_diagnostics_do_not_discard_the_score(
+    transcript: Transcript, tmp_path: Path, pid_file: Path
+) -> None:
+    script = _scoring_script(
+        tmp_path,
+        r"""
+        os.write(1, b"before\xffafter\n")
+        os.write(2, b"warning: \xe2\x82")
+        """,
+    )
+    judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), str(pid_file), "out.json"]
+    )
+
+    evaluation = _evaluate_within_bound(judge, transcript, pid_file)
+
+    assert evaluation.score == 1
+    assert evaluation.metadata["stdout"] == "before\\xffafter\n"
+    assert evaluation.metadata["stderr"] == r"warning: \xe2\x82"
+
+
 def test_returns_when_the_pipes_are_left_mid_character(
     transcript: Transcript, tmp_path: Path, pid_file: Path
 ) -> None:
