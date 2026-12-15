@@ -624,42 +624,9 @@ def test_evaluate_multiple_criteria(
     assert mock_completion.call_count == 2
 
 
-def test_implicit_context_explains_why_a_reply_was_not_graded(
-    transcript: Transcript, mock_completion: MagicMock
-) -> None:
-    transcript.events.append(MessageAddedEvent(message=Message(content="42")))
-    with pytest.warns(DeprecationWarning, match="context"):
-        judge = RubricJudge(
-            rubric=[{"criterion": "Correct answer", "weight": 1.0}],
-            model="claude-sonnet-5",
-        )
-
-    with patch("karotte.judges.rubric_judge.logger.warning") as warning:
-        scoring = judge.evaluate(transcript)
-
-    warning.assert_called_once()
-    assert scoring.score == 0
-    assert not scoring.continue_task
-    assert scoring.metadata["missing_answers"] is True
-    assert "TranscriptContext" in scoring.metadata["error"]
-    mock_completion.assert_not_called()
-
-
-def test_implicit_context_still_grades_submitted_answers(
-    transcript: Transcript, mock_completion: MagicMock
-) -> None:
-    transcript.events.append(AnswersSubmittedEvent(answers={"response": "42"}))
-    with pytest.warns(DeprecationWarning, match="context"):
-        judge = RubricJudge(
-            rubric=[{"criterion": "Correct answer", "weight": 1.0}],
-            model="claude-sonnet-5",
-        )
-
-    scoring = judge.evaluate(transcript)
-
-    assert scoring.score == 1
-    assert scoring.metadata["context"] == "response: 42"
-    mock_completion.assert_called_once()
+def test_omitting_context_explains_how_to_choose_a_provider() -> None:
+    with pytest.raises(ValueError, match="context.*FileContext.*TranscriptContext"):
+        RubricJudge(rubric=[])
 
 
 def test_empty_provider_list_is_rejected() -> None:
@@ -667,20 +634,23 @@ def test_empty_provider_list_is_rejected() -> None:
         RubricJudge(rubric=[], context=[])
 
 
-def test_no_answers_in_transcript(transcript: Transcript) -> None:
-    """Test behavior when no answers are in transcript."""
+def test_answers_context_explains_why_a_reply_was_not_graded(
+    transcript: Transcript, mock_completion: MagicMock
+) -> None:
+    transcript.events.append(MessageAddedEvent(message=Message(content="42")))
     judge = RubricJudge(
+        rubric=[{"criterion": "Correct answer", "weight": 1.0}],
+        model="claude-sonnet-5",
         context=[AnswersContext()],
-        rubric=[{"criterion": "test", "weight": 1.0}],
-        model="claude-sonnet-4-20250514",
-        api_key="test-key",
     )
 
     scoring = judge.evaluate(transcript)
 
-    assert scoring.score == 0.0
-    assert scoring.continue_task is False
-    assert "error" in scoring.metadata
+    assert scoring.score == 0
+    assert not scoring.continue_task
+    assert scoring.metadata["missing_answers"] is True
+    assert "TranscriptContext" in scoring.metadata["error"]
+    mock_completion.assert_not_called()
 
 
 def test_answer_key_not_found(
@@ -703,6 +673,7 @@ def test_answer_key_not_found(
     assert scoring.score == 0.0
     assert scoring.continue_task is False
     assert "error" in scoring.metadata
+    assert "missing_answers" not in scoring.metadata
 
 
 def test_continue_threshold(

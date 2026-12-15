@@ -99,13 +99,15 @@ Each criterion is one LLM call that answers YES or NO with a short reason.
 The reasons go into the metadata.
 
 Pass at least one provider in `context` to choose what the LLM sees.
-An empty list raises `ValueError`.
-Omitting `context` is deprecated and still selects `[AnswersContext()]` for compatibility.
-The built-in agents record messages without submitting answers, so this default scores 0 without calling the LLM and sets `missing_answers` in the scoring metadata.
-Use `TranscriptContext()` to grade messages or `FileContext` to grade saved files.
+Omitting `context` or passing an empty list raises `ValueError` when you construct the judge.
+Use `context=[TranscriptContext()]` to grade messages or `FileContext` to grade saved files.
 
-You can combine providers.
-Their output is joined with blank lines:
+If you relied on the previous default, pass `context=[AnswersContext()]` explicitly.
+This requires an integration that records `AnswersSubmittedEvent`.
+The built-in agents record messages without submitting answers.
+
+Karotte joins the providers' output with blank lines.
+If all providers return empty text, the judge scores 0 without calling the LLM.
 
 | Provider                         | Renders                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
