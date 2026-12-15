@@ -6,7 +6,7 @@ it for a fresh token shortly before the current one expires: :func:`current`
 returns the token to send now in place of the one the run started with, and
 :func:`renew_now` asks again at once after the provider refused a token.
 
-Only the run config's ``model_api_key`` and ``rubric_judge_api_key`` are
+Only the run config's ``model_api_key``, ``rubric_judge_api_key``, and ``rubric_judge_api_keys`` are
 renewed, through karotte's own model calls (the builtin agent, CLI agents
 behind the model forwarder, the rubric judge with the run's key). A copy of
 the token read from elsewhere, such as an environment variable read by

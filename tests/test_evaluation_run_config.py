@@ -424,8 +424,31 @@ def test_unknown_fields_are_ignored():
             {"model": "openai/gpt-5.5", "rubric_judge_model": "claude-opus-5"},
             "claude-opus-5",
         ),
+        (
+            {
+                "model": "openai/gpt-5.5",
+                "rubric_judge_models": ["gemini/gemini-2.5-pro", "claude-opus-5"],
+            },
+            "gemini/gemini-2.5-pro",
+        ),
+        (
+            {
+                "model": "openai/gpt-5.5",
+                "rubric_judge_model": "claude-opus-5",
+                "rubric_judge_models": ["gemini/gemini-2.5-pro", "claude-opus-5"],
+            },
+            "claude-opus-5",
+        ),
         ({"model": "openai/gpt-5.5"}, "openai/gpt-5.5"),
         ({"model": "openai/gpt-5.5", "use_fake_model": True}, None),
+        (
+            {
+                "model": "openai/gpt-5.5",
+                "use_fake_model": True,
+                "rubric_judge_models": ["claude-opus-5"],
+            },
+            "claude-opus-5",
+        ),
         ({"model": "pt/checkpoint"}, None),
     ],
 )
@@ -433,6 +456,55 @@ def test_resolved_rubric_judge_model(fields: dict[str, Any], expected: str | Non
     config = EvaluationRunConfig(run_id="r", task_id="t", **fields)
 
     assert config.resolved_rubric_judge_model == expected
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"model": "openai/gpt-5.5"}, ["openai/gpt-5.5"]),
+        (
+            {"model": "openai/gpt-5.5", "rubric_judge_model": "claude-opus-5"},
+            ["claude-opus-5"],
+        ),
+        (
+            {
+                "model": "openai/gpt-5.5",
+                "rubric_judge_models": [
+                    "openai/gpt-5.5",
+                    "claude-opus-5",
+                    "openai/gpt-5.5",
+                ],
+            },
+            ["openai/gpt-5.5", "claude-opus-5"],
+        ),
+        (
+            {
+                "model": "openai/gpt-5.5",
+                "rubric_judge_model": "gemini/gemini-2.5-pro",
+                "rubric_judge_models": [
+                    "openai/gpt-5.5",
+                    "gemini/gemini-2.5-pro",
+                    "claude-opus-5",
+                ],
+            },
+            ["gemini/gemini-2.5-pro", "openai/gpt-5.5", "claude-opus-5"],
+        ),
+        ({"model": "openai/gpt-5.5", "use_fake_model": True}, []),
+        ({"model": "pt/checkpoint"}, []),
+    ],
+)
+def test_resolved_rubric_judge_models(fields: dict[str, Any], expected: list[str]):
+    config = EvaluationRunConfig(run_id="r", task_id="t", **fields)
+
+    assert config.resolved_rubric_judge_models == expected
+
+
+@pytest.mark.parametrize("bad_models", [[""], ["openai/gpt-5.5", "   "]])
+def test_rubric_judge_models_rejects_empty_entries(bad_models: list[str]):
+    with pytest.raises(ValidationError, match="rubric_judge_models"):
+        _ = EvaluationRunConfig(
+            run_id="r", task_id="t", model="m", rubric_judge_models=bad_models
+        )
 
 
 def test_agent_config_env_defaults_to_empty():

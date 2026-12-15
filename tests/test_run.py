@@ -538,6 +538,26 @@ class TestProxyPlaceholderForReferencedKey:
 
         assert mock_anyio.run.call_args.args[1].rubric_judge_api_key == "model_api_key"
 
+    def test_fills_in_all_multi_judge_provider_and_reference_variables(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("MY_RUBRIC_KEY", raising=False)
+        config = self._config(
+            "sk-real",
+            rubric_judge_models=["claude-opus-5", "gemini/gemini-2.5-pro"],
+            rubric_judge_api_keys={"gemini/gemini-2.5-pro": "$MY_RUBRIC_KEY"},
+        )
+
+        mock_anyio = self._run(config, "https://proxy.example")
+
+        resolved = mock_anyio.run.call_args.args[1]
+        assert resolved.rubric_judge_api_key == "model_api_key"
+        assert resolved.rubric_judge_api_keys == {
+            "claude-opus-5": "model_api_key",
+            "gemini/gemini-2.5-pro": "model_api_key",
+        }
+
     def test_without_a_proxy_an_unset_variable_still_aborts(
         self, monkeypatch: pytest.MonkeyPatch
     ):
@@ -950,6 +970,69 @@ def test_the_judges_default_model_comes_from_the_config(
         run(config="{}", no_ui=True)
 
     assert RubricJudge.default_model == expected
+
+
+@pytest.mark.usefixtures("in_karotte_image")
+def test_run_sets_multi_judge_defaults_and_registers_all_judge_keys(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from karotte.judges.rubric_judge import RubricJudge
+
+    monkeypatch.setattr(RubricJudge, "default_model", None)
+    monkeypatch.setattr(RubricJudge, "default_models", ())
+    monkeypatch.setattr(RubricJudge, "default_api_key", None)
+    monkeypatch.setattr(RubricJudge, "default_api_keys", {})
+    parsed = EvaluationRunConfig(
+        run_id="r",
+        task_id="t",
+        model="openai/gpt-5.5",
+        model_api_key="sk-oai-model",
+        backend_uri="https://backend.example",
+        rubric_judge_models=[
+            "openai/gpt-5.5",
+            "gemini/gemini-2.5-pro",
+            "claude-opus-5",
+        ],
+        rubric_judge_api_key="sk-oai-model",
+        rubric_judge_api_keys={
+            "openai/gpt-5.5": "sk-oai-model",
+            "gemini/gemini-2.5-pro": "sk-gem",
+            "claude-opus-5": "sk-ant-oat01-judge3",
+        },
+    )
+    with (
+        patch("karotte.cli.run.parse_config", return_value=parsed),
+        patch("karotte.cli.run.load_task", return_value=MagicMock()),
+        patch(
+            "karotte.mcp_servers.http_mcp_server.run_server",
+            return_value=MagicMock(__enter__=MagicMock(), __exit__=MagicMock()),
+        ),
+        patch("karotte.cli.run.anyio", run=MagicMock(return_value=None)),
+        patch("karotte.cli.run.build_configs", return_value=[parsed]),
+        patch("karotte.cli.run._run_without_ui"),
+        patch("karotte.cli.run.register") as register,
+    ):
+        run(config="{}", no_ui=True)
+
+    assert RubricJudge.default_model == "openai/gpt-5.5"
+    assert RubricJudge.default_models == (
+        "openai/gpt-5.5",
+        "gemini/gemini-2.5-pro",
+        "claude-opus-5",
+    )
+    assert RubricJudge.default_api_key == "sk-oai-model"
+    assert RubricJudge.default_api_keys == {
+        "openai/gpt-5.5": "sk-oai-model",
+        "gemini/gemini-2.5-pro": "sk-gem",
+        "claude-opus-5": "sk-ant-oat01-judge3",
+    }
+    backend = {"backend_uri": "https://backend.example", "run_id": "r"}
+    assert register.call_args_list == [
+        call("sk-oai-model", "model", **backend),
+        call("sk-oai-model", "judge", **backend),
+        call("sk-gem", "judge", **backend),
+        call("sk-ant-oat01-judge3", "judge", **backend),
+    ]
 
 
 _PARSED = EvaluationRunConfig(run_id="r", task_id="t", model="m", model_api_key="k")
