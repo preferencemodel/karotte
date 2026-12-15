@@ -54,7 +54,9 @@ def mock_completion() -> Iterator[MagicMock]:
 def test_without_a_model_evaluate_fails(
     transcript: Transcript, mock_completion: MagicMock
 ) -> None:
-    judge = RubricJudge(rubric=[{"criterion": "c", "weight": 1.0}])
+    judge = RubricJudge(
+        context=[AnswersContext()], rubric=[{"criterion": "c", "weight": 1.0}]
+    )
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
 
     with pytest.raises(ValueError, match="rubric_judge_model"):
@@ -62,48 +64,56 @@ def test_without_a_model_evaluate_fails(
     mock_completion.assert_not_called()
 
 
+def _empty_judge(model: str | None = None, api_key: str | None = None) -> RubricJudge:
+    return RubricJudge(
+        rubric=[], model=model, api_key=api_key, context=[AnswersContext()]
+    )
+
+
 def test_default_model_can_be_set_on_the_class() -> None:
     RubricJudge.default_model = "claude-opus-5"
 
-    assert RubricJudge(rubric=[]).model == "claude-opus-5"
-    assert RubricJudge(rubric=[], model="claude-sonnet-5").model == "claude-sonnet-5"
+    assert _empty_judge().model == "claude-opus-5"
+    assert _empty_judge(model="claude-sonnet-5").model == "claude-sonnet-5"
 
 
 def test_api_key_precedence() -> None:
     RubricJudge.default_model = "claude-fable-5"
     RubricJudge.default_api_key = "default-key"
 
-    assert RubricJudge(rubric=[], api_key="explicit").api_key == "explicit"
-    assert RubricJudge(rubric=[]).api_key == "default-key"
+    assert _empty_judge(api_key="explicit").api_key == "explicit"
+    assert _empty_judge().api_key == "default-key"
 
 
 def test_the_default_key_only_goes_to_the_default_models_provider() -> None:
     RubricJudge.default_model = "claude-fable-5"
     RubricJudge.default_api_key = "sk-ant"
 
-    assert RubricJudge(rubric=[], model="claude-sonnet-5").api_key == "sk-ant"
-    assert RubricJudge(rubric=[], model="openai/gpt-5.5").api_key is None
+    assert _empty_judge(model="claude-sonnet-5").api_key == "sk-ant"
+    assert _empty_judge(model="openai/gpt-5.5").api_key is None
 
 
 def test_the_default_key_follows_the_default_model() -> None:
     RubricJudge.default_model = "openai/gpt-5.5"
     RubricJudge.default_api_key = "sk-openai"
 
-    assert RubricJudge(rubric=[]).api_key == "sk-openai"
-    assert RubricJudge(rubric=[], model="claude-sonnet-5").api_key is None
+    assert _empty_judge().api_key == "sk-openai"
+    assert _empty_judge(model="claude-sonnet-5").api_key is None
 
 
 def test_without_a_default_model_the_default_key_is_unused() -> None:
     RubricJudge.default_api_key = "sk-ant"
 
-    assert RubricJudge(rubric=[], model="claude-sonnet-5").api_key is None
+    assert _empty_judge(model="claude-sonnet-5").api_key is None
 
 
 def test_no_api_key_leaves_it_to_litellm(
     transcript: Transcript, mock_completion: MagicMock
 ) -> None:
     judge = RubricJudge(
-        rubric=[{"criterion": "c", "weight": 1.0}], model="claude-sonnet-5"
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model="claude-sonnet-5",
     )
 
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
@@ -116,7 +126,9 @@ def test_bare_claude_id_is_routed_to_anthropic(
     transcript: Transcript, mock_completion: MagicMock
 ) -> None:
     judge = RubricJudge(
-        rubric=[{"criterion": "c", "weight": 1.0}], model="claude-sonnet-5"
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model="claude-sonnet-5",
     )
 
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
@@ -141,7 +153,11 @@ def test_judge_is_routed_like_the_student(
     api_base: str | None,
 ) -> None:
     monkeypatch.setenv("KAROTTE_PROXY_URL", "https://proxy.example/")
-    judge = RubricJudge(rubric=[{"criterion": "c", "weight": 1.0}], model=model)
+    judge = RubricJudge(
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model=model,
+    )
 
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
     judge.evaluate(transcript)
@@ -164,7 +180,11 @@ def test_judge_asks_the_provider_not_to_store_the_conversation(
     model: str,
     extra_body: dict[str, Any] | None,
 ) -> None:
-    judge = RubricJudge(rubric=[{"criterion": "c", "weight": 1.0}], model=model)
+    judge = RubricJudge(
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model=model,
+    )
 
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
     judge.evaluate(transcript)
@@ -177,7 +197,9 @@ def test_judge_has_no_api_base_without_a_proxy(
 ) -> None:
     monkeypatch.delenv("KAROTTE_PROXY_URL", raising=False)
     judge = RubricJudge(
-        rubric=[{"criterion": "c", "weight": 1.0}], model="openai/gpt-5.5"
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model="openai/gpt-5.5",
     )
 
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
@@ -229,7 +251,9 @@ def test_anthropic_base_url_and_key_come_from_the_environment(
     monkeypatch.delenv("ANTHROPIC_API_BASE", raising=False)
     try:
         judge = RubricJudge(
-            rubric=[{"criterion": "c", "weight": 1.0}], model="claude-sonnet-5"
+            context=[AnswersContext()],
+            rubric=[{"criterion": "c", "weight": 1.0}],
+            model="claude-sonnet-5",
         )
         transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hi"}))
         scoring = judge.evaluate(transcript)
@@ -248,6 +272,7 @@ def test_temperature_omitted_for_fable(
 ) -> None:
     """Fable models reject sampling parameters, so temperature must not be sent."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-fable-5",
         api_key="test-key",
@@ -266,6 +291,7 @@ def test_temperature_omitted_for_opus_4_8(
 ) -> None:
     """Opus 4.7+ also rejects sampling parameters."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-opus-4-8",
         api_key="test-key",
@@ -283,6 +309,7 @@ def test_temperature_omitted_for_opus_5(
 ) -> None:
     """Opus 5 also rejects sampling parameters."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-opus-5",
         api_key="test-key",
@@ -300,6 +327,7 @@ def test_temperature_omitted_for_sonnet_5(
 ) -> None:
     """Sonnet 5 also rejects sampling parameters."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-sonnet-5",
         api_key="test-key",
@@ -315,6 +343,7 @@ def test_temperature_omitted_for_sonnet_5(
 def test_default_temperature() -> None:
     """Test that the default temperature is 0.3."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "test", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -326,6 +355,7 @@ def test_default_temperature() -> None:
 def test_custom_temperature_can_be_set() -> None:
     """Test that a custom temperature can be set."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "test", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -338,6 +368,7 @@ def test_custom_temperature_can_be_set() -> None:
 def test_temperature_zero() -> None:
     """Test that temperature can be set to 0."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "test", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -352,6 +383,7 @@ def test_temperature_passed_to_api_call(
 ) -> None:
     """Test that temperature is passed to the API call."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -372,6 +404,7 @@ def test_default_temperature_passed_to_api_call(
 ) -> None:
     """Test that default temperature (0.3) is passed to the API call."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -392,6 +425,7 @@ def test_evaluate_criterion_met(
 ) -> None:
     """Test that a met criterion contributes to the score."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 0.5}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -412,6 +446,7 @@ def test_evaluate_criterion_not_met(
     mock_completion.return_value = _response("NO\nCriterion is not met.")
 
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 0.5}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -433,6 +468,7 @@ def test_evaluate_criterion_with_reasoning(
     mock_completion.return_value = response
 
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is the answer helpful?", "weight": 0.5}],
         model="claude-fable-5",
         api_key="test-key",
@@ -447,7 +483,10 @@ def test_evaluate_criterion_with_reasoning(
 
 def _judge(model: str = "claude-sonnet-5", **kwargs: Any) -> RubricJudge:
     return RubricJudge(
-        rubric=[{"criterion": "c", "weight": 1.0}], model=model, **kwargs
+        context=[AnswersContext()],
+        rubric=[{"criterion": "c", "weight": 1.0}],
+        model=model,
+        **kwargs,
     )
 
 
@@ -569,6 +608,7 @@ def test_evaluate_multiple_criteria(
     ]
 
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[
             {"criterion": "First criterion", "weight": 0.6},
             {"criterion": "Second criterion", "weight": 0.4},
@@ -584,9 +624,53 @@ def test_evaluate_multiple_criteria(
     assert mock_completion.call_count == 2
 
 
+def test_implicit_context_explains_why_a_reply_was_not_graded(
+    transcript: Transcript, mock_completion: MagicMock
+) -> None:
+    transcript.events.append(MessageAddedEvent(message=Message(content="42")))
+    with pytest.warns(DeprecationWarning, match="context"):
+        judge = RubricJudge(
+            rubric=[{"criterion": "Correct answer", "weight": 1.0}],
+            model="claude-sonnet-5",
+        )
+
+    with patch("karotte.judges.rubric_judge.logger.warning") as warning:
+        scoring = judge.evaluate(transcript)
+
+    warning.assert_called_once()
+    assert scoring.score == 0
+    assert not scoring.continue_task
+    assert scoring.metadata["missing_answers"] is True
+    assert "TranscriptContext" in scoring.metadata["error"]
+    mock_completion.assert_not_called()
+
+
+def test_implicit_context_still_grades_submitted_answers(
+    transcript: Transcript, mock_completion: MagicMock
+) -> None:
+    transcript.events.append(AnswersSubmittedEvent(answers={"response": "42"}))
+    with pytest.warns(DeprecationWarning, match="context"):
+        judge = RubricJudge(
+            rubric=[{"criterion": "Correct answer", "weight": 1.0}],
+            model="claude-sonnet-5",
+        )
+
+    scoring = judge.evaluate(transcript)
+
+    assert scoring.score == 1
+    assert scoring.metadata["context"] == "response: 42"
+    mock_completion.assert_called_once()
+
+
+def test_empty_provider_list_is_rejected() -> None:
+    with pytest.raises(ValueError, match="context"):
+        RubricJudge(rubric=[], context=[])
+
+
 def test_no_answers_in_transcript(transcript: Transcript) -> None:
     """Test behavior when no answers are in transcript."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "test", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -627,6 +711,7 @@ def test_continue_threshold(
 ) -> None:
     """Test that continue_task respects the continue_threshold."""
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "test", "weight": 0.5}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -818,6 +903,7 @@ def test_omit_context_only_affects_metadata(
     transcript: Transcript, mock_completion: MagicMock
 ) -> None:
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "Is it correct?", "weight": 1.0}],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -847,6 +933,7 @@ def test_composite_keeps_verdicts_inline(
     ]
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "42"}))
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": name, "weight": 1.0} for name in ("Correct", "Complete")],
         model="claude-sonnet-4-20250514",
         api_key="test-key",
@@ -895,7 +982,9 @@ def test_criterion_prompt_is_what_the_model_receives(
     transcript: Transcript, mock_completion: MagicMock
 ) -> None:
     judge = RubricJudge(
-        rubric=[{"criterion": "Is it polite?", "weight": 1.0}], model="claude-sonnet-5"
+        context=[AnswersContext()],
+        rubric=[{"criterion": "Is it polite?", "weight": 1.0}],
+        model="claude-sonnet-5",
     )
     transcript.events.append(AnswersSubmittedEvent(answers={"response": "Hello"}))
 

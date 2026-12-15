@@ -1,5 +1,6 @@
 import os
 import time
+import warnings
 from textwrap import dedent
 from typing import Any, Final, TypedDict, cast, override
 
@@ -46,7 +47,7 @@ class RubricJudge(Judge):
             reading the provider's env var (e.g. OPENAI_API_KEY), else to a
             placeholder when a proxy is in use.
         context: List of context providers that determine what the LLM sees.
-                 Defaults to [AnswersContext()].
+                 Omitting context is deprecated and defaults to [AnswersContext()].
         continue_threshold: Score threshold for continuing the task. Defaults to 0.0.
         temperature: Temperature for LLM generation. Defaults to 0.3.
         include_context: Defaults to True. False omits only the "context" metadata
@@ -77,7 +78,19 @@ class RubricJudge(Judge):
         self.api_key: Final = api_key or (
             RubricJudge.default_api_key if same_provider else None
         )
-        self.context: Final[list[RubricContext]] = context or [AnswersContext()]
+        self._implicit_context: Final = context is None
+        if context is None:
+            warnings.warn(
+                "Omitting RubricJudge context is deprecated. Pass context=[FileContext(...)] "
+                + "for files, [TranscriptContext()] for messages, or [AnswersContext()] "
+                + "for submitted answers.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            context = [AnswersContext()]
+        elif not context:
+            raise ValueError("RubricJudge context must contain at least one provider")
+        self.context: Final[list[RubricContext]] = context
         self.continue_threshold: Final = continue_threshold
         self.temperature: Final = temperature
         self.include_context: Final = include_context
@@ -96,11 +109,14 @@ class RubricJudge(Judge):
         context_text = self.render_context(transcript)
 
         if not context_text:
-            return Scoring(
-                score=0.0,
-                metadata={"error": "No context available for evaluation"},
-                continue_task=False,
-            )
+            if self._implicit_context:
+                error = (
+                    "RubricJudge received no submitted answers. Pass context=[FileContext(...)] "
+                    + "to grade files or context=[TranscriptContext()] to grade messages."
+                )
+                logger.warning(error)
+                return Scoring(0.0, {"error": error, "missing_answers": True}, False)
+            return Scoring(0.0, {"error": "No context available for evaluation"}, False)
 
         # Evaluate each criterion
         total_score: float = 0.0

@@ -18,7 +18,7 @@ from karotte.federated_token import (
     REFRESH_MARGIN_SECONDS,
     RETRY_SECONDS,
 )
-from karotte.judges.rubric_judge import RubricJudge
+from karotte.judges import AnswersContext, RubricJudge
 from karotte.schemas.chat import Message
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 from karotte.schemas.http_mcp_server_config import HttpMcpServerConfig
@@ -375,6 +375,7 @@ def test_the_rubric_judge_retries_a_refused_token_with_a_new_one(
         return reply
 
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "c", "weight": 1.0}],
         model="claude-haiku-5-5",
         api_key=STARTED_WITH,

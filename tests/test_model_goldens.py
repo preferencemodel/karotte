@@ -29,7 +29,7 @@ from litellm.utils import get_optional_params
 
 from karotte.agents.builtin_source import IMAGE_OMITTED_TEXT, BuiltinSource
 from karotte.agents.models import resolve_model
-from karotte.judges.rubric_judge import RubricJudge
+from karotte.judges import AnswersContext, RubricJudge
 from karotte.model_catalog import CATALOG_MODEL_IDS
 from karotte.model_spec import ReasoningEffort, spec_for
 from karotte.schemas.chat import Message
@@ -540,6 +540,7 @@ def test_golden_cli_agent_model_resolution(assert_matches_golden: Golden):
 
 def _rubric_judge_request(model: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     judge = RubricJudge(
+        context=[AnswersContext()],
         rubric=[{"criterion": "is correct", "weight": 1.0}],
         model=model,
         api_key="test_key",

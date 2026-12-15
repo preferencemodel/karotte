@@ -98,11 +98,18 @@ RubricJudge(
 Each criterion is one LLM call that answers YES or NO with a short reason.
 The reasons go into the metadata.
 
-The `context` providers decide what the LLM sees.
+Pass at least one provider in `context` to choose what the LLM sees.
+An empty list raises `ValueError`.
+Omitting `context` is deprecated and still selects `[AnswersContext()]` for compatibility.
+The built-in agents record messages without submitting answers, so this default scores 0 without calling the LLM and sets `missing_answers` in the scoring metadata.
+Use `TranscriptContext()` to grade messages or `FileContext` to grade saved files.
+
+You can combine providers.
 Their output is joined with blank lines:
 
 | Provider                         | Renders                                                                                                    |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `AnswersContext(key=None)`       | Answers from `AnswersSubmittedEvent`, optionally for one key. A missing answer renders as empty text.       |
 | `FileContext(paths)`             | The content of each file. A file that can't be read shows up as an error line.                             |
 | `TranscriptContext()`            | Every message, as `[role]: content`. `last=n` keeps the last `n`.                                          |
 | `TranscriptContext(tool="bash")` | Calls to one tool with their arguments and results; `tool="*"` for all tools. `last=n` keeps the last `n`. |
