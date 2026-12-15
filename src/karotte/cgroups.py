@@ -85,7 +85,7 @@ def own_cgroup_dir(v2_root: Path, proc_self_cgroup: str | None = None) -> Path:
         except OSError:
             return v2_root
     for line in proc_self_cgroup.splitlines():
-        parts = line.split(":")
+        parts = line.split(":", 2)
         if len(parts) == 3 and parts[0] == "0":
             path = v2_root / parts[2].lstrip("/")
             while path.name == HARNESS_LEAF and path != v2_root:
