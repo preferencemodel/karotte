@@ -104,6 +104,7 @@ class ExecutableJudge(Judge):
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    errors="backslashreplace",
                     process_group=0,
                 )
                 try:
