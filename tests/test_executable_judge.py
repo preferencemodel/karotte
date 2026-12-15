@@ -269,6 +269,27 @@ def _evaluate_within_bound(
     return scorings[0]
 
 
+def test_waits_for_the_script_after_both_pipes_close(
+    transcript: Transcript, tmp_path: Path, pid_file: Path
+) -> None:
+    script = _scoring_script(
+        tmp_path,
+        """
+        import time
+        os.close(1)
+        os.close(2)
+        time.sleep(0.2)
+        """,
+    )
+    judge = karotte.judges.executable_judge.ExecutableJudge(
+        [sys.executable, str(script), str(pid_file), "out.json"]
+    )
+
+    evaluation = _evaluate_within_bound(judge, transcript, pid_file)
+
+    assert evaluation.score == 1
+
+
 def test_returns_when_the_script_exits_but_its_child_holds_the_pipes(
     transcript: Transcript, tmp_path: Path, pid_file: Path
 ) -> None:

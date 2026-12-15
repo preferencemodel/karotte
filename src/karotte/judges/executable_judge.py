@@ -203,9 +203,15 @@ def _read_output(process: subprocess.Popen[str]) -> tuple[str, str]:
 
     while process.poll() is None:
         fds = [fd for fd, pipe in pipes.items() if not pipe.at_eof]
-        if not fds:
-            break  # Both pipes are closed; only the exit is left to wait for.
-        readable, _, _ = select.select(fds, [], [], _EXIT_CHECK_INTERVAL_S)
+        if fds:
+            readable, _, _ = select.select(fds, [], [], _EXIT_CHECK_INTERVAL_S)
+        else:
+            # A script can close both pipes while it is still scoring.
+            try:
+                process.wait(timeout=_EXIT_CHECK_INTERVAL_S)
+                break
+            except subprocess.TimeoutExpired:
+                readable = []
         reads = [pipes[fd].read() for fd in readable]  # every one, not any()
         if any(reads):
             quiet_since = time.monotonic()
