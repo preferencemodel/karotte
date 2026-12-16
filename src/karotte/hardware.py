@@ -45,6 +45,8 @@ class HardwareLimits:
     passthrough: bool = False
     """Needs host devices (a GPU, a TPU) that a VM runtime can't pass through,
     so it runs in a container."""
+    nodes: int = 1
+    """Sandboxes the task runs on, each with the limits above."""
 
 
 def _plugins(group: str) -> Iterator[Any]:
@@ -66,6 +68,11 @@ def hardware_limits(hardware: str | None) -> HardwareLimits | None:
         return None
     limits = next(_plugins(HARDWARE_LIMITS_ENTRY_POINT_GROUP), None)
     return None if limits is None else limits(hardware)
+
+
+def node_count(hardware: str | None) -> int:
+    """How many nodes a run on ``hardware`` takes."""
+    return (hardware_limits(hardware) or HardwareLimits()).nodes
 
 
 def container_run_args(task: _Task, runtime: Runtime) -> list[str]:
@@ -119,11 +126,11 @@ def default_runtime(required_hardware: str | None = None) -> Runtime:
     the confinement a guest kernel of its own gives (Apple `container` on
     macOS, Firecracker on Linux), where the machine can run it. Hardware a
     hardware plugin marks ``passthrough`` (a GPU, a TPU) stays on docker, as
-    do machines that can't run the VM: an Intel Mac or one before macOS 26,
-    Linux without KVM. A VM runtime the machine can run but that isn't set up
-    stops the run with what's missing instead."""
+    do runs on several nodes and machines that can't run the VM: an Intel Mac
+    or one before macOS 26, Linux without KVM. A VM runtime the machine can
+    run but that isn't set up stops the run with what's missing instead."""
     limits = hardware_limits(required_hardware)
-    if limits is not None and limits.passthrough:
+    if limits is not None and (limits.passthrough or limits.nodes > 1):
         return "docker"
     if sys.platform == "darwin" and _mac_runs_apple_container():
         return "apple-container"

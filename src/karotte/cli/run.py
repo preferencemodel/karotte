@@ -28,9 +28,10 @@ from karotte.env_source import (
 )
 from karotte.federated_token import register
 from karotte.forwarded_env import EXIT_ON_RUN_ERROR_ENV_VAR
-from karotte.hardware import container_run_args, default_runtime
+from karotte.hardware import container_run_args, default_runtime, node_count
 from karotte.judges import RubricJudge
 from karotte.load_tasks import load_task, require_environment
+from karotte.nodes import NodesNotReadyError
 from karotte.plugin_path import PLUGIN_MOUNT_ROOT
 from karotte.providers import PROXY_PLACEHOLDER_KEY
 from karotte.run_config_preprocessors import apply_run_config_preprocessors
@@ -51,6 +52,9 @@ from karotte.runtime import IMAGE_ENV_VAR, Launch, RunStartError, runtime_backen
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 
 PROXY_ENTRY_POINT_GROUP = "karotte.default_proxy_url"
+
+NODES_NOT_READY_EXIT_CODE = 75
+"""The run's other nodes did not come up; starting the run again may succeed."""
 
 
 def default_proxy_url() -> str | None:
@@ -488,6 +492,11 @@ def run(
                 require_builder(runtime)
 
     if launches_container:
+        nodes = node_count(load_task(run_config).required_hardware)
+        if nodes > 1 and runtime not in ("docker", "podman"):
+            abort(
+                f"The task runs on {nodes} nodes, which only the docker and podman runtimes start."
+            )
         _check_agent(run_config.resolved_agent, build_context, bool(plugin_path))
         try:
             _ = container_run_args(load_task(run_config), runtime)
@@ -547,13 +556,17 @@ def run(
         with run_mcp_server(run_config.mcp_server_config), staged_mounts.copied_back():
             from karotte.run_helpers import hold_prepared_env, run_in_process
 
-            if prepare_only:
-                hold_prepared_env(run_config, loaded_task)
-            else:
-                try:
-                    error = anyio.run(run_in_process, run_config, loaded_task)
-                finally:
-                    chown_outputs(run_config)
+            try:
+                if prepare_only:
+                    hold_prepared_env(run_config, loaded_task)
+                else:
+                    try:
+                        error = anyio.run(run_in_process, run_config, loaded_task)
+                    finally:
+                        chown_outputs(run_config)
+            except NodesNotReadyError as e:
+                logger.error(str(e))
+                raise typer.Exit(NODES_NOT_READY_EXIT_CODE) from e
         # The backend's pods rely on exit 0; only the host's containers ask for a non-zero exit.
         if error is not None and os.environ.get(EXIT_ON_RUN_ERROR_ENV_VAR):
             raise typer.Exit(130 if error.exception_type == "KeyboardInterrupt" else 1)

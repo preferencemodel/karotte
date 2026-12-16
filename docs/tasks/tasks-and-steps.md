@@ -135,3 +135,39 @@ It is up to a [plugin](../extending/plugins.md#karottehardware_limits) to define
 def required_hardware(self) -> str | None:
     return "my-gpu"
 ```
+
+## Several nodes
+
+A hardware plugin can say that a hardware name stands for several nodes (`HardwareLimits(nodes=4)`).
+Each node is a sandbox of its own, with its own CPU, memory, disk and address, and all of them are on one private network.
+Karotte knows no cluster software: what runs on the nodes is up to the task.
+
+The agent starts on `node-0` and reaches the others with `ssh node-1`, `scp` and any port, as the same student user under the same limits and firewall on every node.
+Every node knows the others by these names, and `hostname` on a node gives its own.
+The image needs OpenSSH (`openssh-server` and `openssh-clients`); a run on several nodes stops at the start without it.
+
+From `pre_hook` on, `task.nodes` lists the nodes, `node-0` first:
+
+```python
+def pre_hook(self):
+    for node in self.nodes:
+        node.put("/etc/cluster.conf", config, as_root=True)
+        node.run("nohup my-daemon > /var/log/my-daemon.log 2>&1 &", as_root=True)
+    return {}
+```
+
+| Member                             | What it does                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------- |
+| `name`, `address`                  | `node-<i>` and the node's IP address.                                       |
+| `run(command, as_root=, timeout=)` | Runs a shell command and returns the `subprocess.CompletedProcess`.         |
+| `put(path, data, as_root=)`        | Writes a file.                                                              |
+| `get(path, as_root=)`              | Returns a file's bytes.                                                     |
+| `kill_processes(uid)`              | `karotte.kill_processes` on that node, for example before a step is scored. |
+
+Without `as_root`, a command runs as the student, like the agent's own `ssh` to that node.
+With it, the command runs as root, on a channel the student can't use: use it to set a node up, to read results, and to inject faults (`kill`, `iptables`, `tc`).
+That channel is port 2222 on the node's one network interface, so a rule that cuts a node off must leave this port open.
+
+`run` returns when the command and everything it started have closed their output, as `ssh` does: start a daemon in the background, with its output in a file.
+
+`karotte run` starts the nodes itself with docker or podman; see [Runtimes](../running/runtimes.md#several-nodes).

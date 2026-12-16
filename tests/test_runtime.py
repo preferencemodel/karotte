@@ -17,6 +17,7 @@ def _limits(name: str) -> HardwareLimits | None:
     return {
         "cpu": HardwareLimits(),
         "gpu": HardwareLimits(passthrough=True),
+        "cluster": HardwareLimits(nodes=2),
     }.get(name)
 
 
@@ -30,6 +31,7 @@ def _limits(name: str) -> HardwareLimits | None:
         ("linux", "unknown", "firecracker"),
         ("linux", "gpu", "docker"),
         ("darwin", "gpu", "docker"),
+        ("linux", "cluster", "docker"),
         ("win32", None, "docker"),
     ],
 )

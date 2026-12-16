@@ -175,6 +175,7 @@ The attribute is a function that takes a hardware name and returns a [`HardwareL
 For hardware it doesn't know, it returns `None`.
 `HardwareLimits` sets the sandbox's memory, disk and CPUs, and marks hardware that a VM can't provide, such as a GPU.
 Tasks on such hardware run under docker by default, and VM runtimes refuse them.
+`nodes` makes a run on that hardware take [several nodes](../tasks/tasks-and-steps.md#several-nodes), each with these limits.
 
 ```python
 from karotte.hardware import HardwareLimits

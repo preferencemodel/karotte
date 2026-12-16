@@ -734,7 +734,9 @@ class _BashSession:
             command = f"({command})"
 
         self._marker_nonce = secrets.token_hex(8)
-        full_command = f"{command}\n{self._epilogue()}"
+        # The shell reads its commands from stdin: a command that reads stdin
+        # too (ssh, cat) would swallow the exit marker.
+        full_command = f"{{ {command}\n}} </dev/null\n{self._epilogue()}"
 
         try:
             self._process.stdin.write(full_command.encode())

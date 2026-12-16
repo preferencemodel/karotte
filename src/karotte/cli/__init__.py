@@ -13,6 +13,7 @@ from karotte.cli.create_env import create_env
 from karotte.cli.create_run_config import create_run_config
 from karotte.cli.dashboard import dashboard
 from karotte.cli.models import app as models_app
+from karotte.cli.node import node
 from karotte.cli.run import run
 from karotte.cli.tasks import app as tasks_app
 from karotte.cli.templates import app as templates_app
@@ -65,6 +66,7 @@ app.command()(update)
 app.command()(create_run_config)
 app.command()(dashboard)
 app.command()(run)
+app.command(hidden=True)(node)
 app.command()(build)
 app.add_typer(agents_app, name="agents")
 app.add_typer(check_app, name="check")

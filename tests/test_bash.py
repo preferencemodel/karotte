@@ -42,6 +42,16 @@ async def test_echo(bash_tool: bash):
 
 
 @pytest.mark.asyncio
+async def test_a_command_that_reads_stdin_gets_none(bash_tool: bash):
+    result = _parse_result(
+        await bash_tool(command="x=1; cat; echo after", timeout_s=10)
+    )
+    assert (result["stdout"], result["exit_code"]) == ("after\n", 0)
+    result = _parse_result(await bash_tool(command="echo $x"))
+    assert result["stdout"] == "1\n"
+
+
+@pytest.mark.asyncio
 async def test_empty_output(bash_tool: bash):
     result = await bash_tool(command="true")
 

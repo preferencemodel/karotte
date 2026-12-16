@@ -5,6 +5,7 @@ from types import FunctionType
 from typing import Any, Final
 
 from karotte.hardware import default_hardware
+from karotte.nodes import Node, cluster_nodes
 from karotte.schemas import EvaluationRunConfig
 from karotte.schemas.data_mount import DataMount
 from karotte.step import Step
@@ -108,6 +109,12 @@ class Task(ABC, metaclass=_TaskMeta):
         Defaults to the plugin's default, or ``None`` without a plugin.
         """
         return default_hardware()
+
+    @property
+    def nodes(self) -> list[Node]:
+        """The run's nodes, node 0 (where the agent starts) first, once the run
+        has set them up: from ``pre_hook`` on. Empty on a run of one node."""
+        return cluster_nodes()
 
     @property
     def submission_paths(self) -> tuple[Path, ...]:

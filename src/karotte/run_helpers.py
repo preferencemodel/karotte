@@ -25,6 +25,7 @@ from karotte.confinement import (
 )
 from karotte.container import demoted_uid_gid, is_containerized
 from karotte.model_spec import LITELLM_API_KEY_ENV, api_key_env_var, spec_for
+from karotte.nodes import HARNESS_PORT, start_head
 from karotte.runtime import ContainerBackend, runtime_backend
 from karotte.save_artifact import local_artifact_dir
 from karotte.schemas.evaluation_run_config import EvaluationRunConfig
@@ -316,11 +317,40 @@ def _set_up_runner(run_config: EvaluationRunConfig, task: Task) -> "EvaluationRu
             allowed_hosts = _resolve_host_ips(proxy)
             _pin_host(proxy, allowed_hosts)
 
+    if addresses := start_head(task.required_hardware, blocked_ports):
+        blocked_ports.append(HARNESS_PORT)
+        allowed_hosts += addresses
+
     runner.network_firewall = _maybe_block_internet(
         blocked_ports=blocked_ports, allowed_ips=allowed_hosts
     )
 
     return runner
+
+
+def serve_node() -> None:
+    """Confine and serve a node other than node 0 of a run on several nodes, until stopped."""
+    from karotte import nodes
+    from karotte.confinement import apply_default_limits, get_confinement
+    from karotte.subprocess import chdir_to_workdir
+
+    sanitize_paths_and_reexec()
+    _ = harden_filesystem()
+    chdir_to_workdir()
+    if current_sandbox() is Sandbox.VM:
+        _ = prepare_vm_guest()
+    # Built before any session exists: a process born while the cgroup is set
+    # up would leave its limits off.
+    _ = get_confinement()
+    setup = nodes.start_worker()
+    _ = apply_default_limits(setup.hardware)
+    _ = _maybe_block_internet(
+        blocked_ports=setup.blocked_ports, allowed_ips=setup.addresses
+    )
+    nodes.serve_students()
+    nodes.mark_ready()
+    logger.info("Node ready")
+    nodes.wait_until_stopped()
 
 
 _RESOLVE_ATTEMPTS = 3

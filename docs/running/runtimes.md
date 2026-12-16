@@ -184,6 +184,23 @@ Karotte checks for `buildctl` but not for `buildkitd`.
 
 On a machine with `/dev/kvm`, the default runtime is `firecracker`, so pass `--runtime` to use one of these.
 
+### Several nodes
+
+A task whose hardware takes [several nodes](../tasks/tasks-and-steps.md#several-nodes) runs under docker (the default for it) or podman; the other runtimes refuse it.
+Karotte starts one container per node on a network of the run's own, and stops the others when node 0 ends.
+
+Another launcher starts the same thing by running `karotte run` on node 0 and `karotte node` on every other node, each in the same image with the same two variables:
+
+| Variable             | Value                                                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `KAROTTE_NODE_PEERS` | Comma-separated names of the nodes, node 0 first, that every node can resolve.                                              |
+| `KAROTTE_NODE_KEY`   | An OpenSSH private key made for the run (`ssh-keygen -t ed25519`). Root on every node trusts it; the student never sees it. |
+
+Each node sets its hostname to `node-<i>` where the sandbox lets root do that; a launcher can also start it with that hostname.
+Node 0 waits up to 10 minutes for the others, and exits with code 75 if one doesn't answer, so the launcher can start the run again.
+The launcher stops the other nodes when node 0 ends.
+`karotte tasks list --json` gives each task's `nodes`.
+
 ### docker:gvisor
 
 Install [gVisor](https://gvisor.dev/docs/user_guide/install/) and register `runsc` as a docker runtime in `/etc/docker/daemon.json` with these `runtimeArgs`:

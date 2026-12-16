@@ -978,6 +978,19 @@ def _launch_on(runtime: Runtime, agent: str | None = None, **kwargs: Any) -> Mag
     return run_without_ui
 
 
+@pytest.mark.parametrize("runtime", ["firecracker", "docker:gvisor", "modal"])
+def test_a_task_on_several_nodes_runs_only_on_docker_and_podman(
+    runtime: Runtime, capsys: pytest.CaptureFixture[str]
+):
+    with (
+        patch("karotte.cli.run.node_count", return_value=2),
+        pytest.raises(typer.Abort),
+    ):
+        _ = _launch_on(runtime)
+
+    assert "runs on 2 nodes" in capsys.readouterr().err
+
+
 class TestPluginPath:
     @pytest.fixture(autouse=True)
     def _free_ports(self):

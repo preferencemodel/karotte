@@ -12,6 +12,11 @@ MOUNTS = Path("/proc/self/mounts")
 
 _MOUNT_ESCAPES = {"\\040": " ", "\\011": "\t", "\\012": "\n", "\\134": "\\"}
 
+NODE_KEY_ENV = "KAROTTE_NODE_KEY"
+"""An OpenSSH private key the launcher of a run on several nodes makes for the
+run. The harness channel of every node takes it as host key and as the only
+key it lets in; see :mod:`karotte.nodes`."""
+
 
 def mount_points() -> list[Path]:
     """Every mount point in this namespace, in mount order."""

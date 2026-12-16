@@ -14,6 +14,7 @@ import pytest
 from loguru import logger
 
 import karotte.subprocess as karotte_subprocess
+from karotte.container import NODE_KEY_ENV
 from karotte.plugin_path import PLUGIN_PATH_ENV
 from karotte.subprocess import (
     is_harness_secret_env,
@@ -1497,6 +1498,12 @@ def test_the_plugin_path_is_withheld_from_the_student(monkeypatch: pytest.Monkey
     register_harness_secrets(monkeypatch)
     monkeypatch.setenv(PLUGIN_PATH_ENV, "/root/.karotte-plugins/0")
     assert PLUGIN_PATH_ENV not in student_env()
+
+
+def test_the_node_key_is_withheld_from_the_student(monkeypatch: pytest.MonkeyPatch):
+    register_harness_secrets(monkeypatch)
+    monkeypatch.setenv(NODE_KEY_ENV, "key")
+    assert NODE_KEY_ENV not in student_env()
 
 
 @pytest.mark.usefixtures("backend_token")

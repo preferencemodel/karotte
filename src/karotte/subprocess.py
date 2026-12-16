@@ -18,6 +18,7 @@ from importlib.metadata import entry_points
 from loguru import logger
 
 from karotte.confinement import Sandbox, current_sandbox
+from karotte.container import NODE_KEY_ENV
 from karotte.container import demoted_uid_gid as demoted_uid_gid
 from karotte.plugin_path import PLUGIN_PATH_ENV
 from karotte.trusted_bin import trusted_binary as trusted_binary
@@ -94,7 +95,7 @@ def harness_secret_env() -> frozenset[str]:
     global _harness_secrets
     if _harness_secrets is not None:
         return _harness_secrets
-    names: set[str] = {PLUGIN_PATH_ENV}
+    names: set[str] = {PLUGIN_PATH_ENV, NODE_KEY_ENV}
     complete = True
     for ep in entry_points(group=HARNESS_SECRET_ENTRY_POINT_GROUP):
         try:

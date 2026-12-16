@@ -16,6 +16,7 @@ def list_tasks(
     """List all available tasks."""
     import json as json_lib
 
+    from karotte.hardware import node_count
     from karotte.load_tasks import load_all_task_classes, require_environment
     from karotte.schemas.evaluation_run_config import EvaluationRunConfig
 
@@ -35,6 +36,7 @@ def list_tasks(
                 "id": task.id,
                 "tools": task.tools,
                 "required_hardware": task.required_hardware,
+                "nodes": node_count(task.required_hardware),
                 "submission_paths": [str(path) for path in task.submission_paths],
                 "data_mounts": [m.model_dump() for m in task.data_mounts],
             }
