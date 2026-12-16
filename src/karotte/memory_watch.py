@@ -81,6 +81,27 @@ _TMPFS_NAMED = "entries in the RAM-backed temp directories"
 _DISK_NAMED = "files on disk"
 
 
+def _is_zombie(pid: str) -> bool:
+    """Whether ``pid`` has exited and waits only for its parent to reap it. A zombie
+    holds no memory, and killing cannot remove it: under a PID 1 that never reaps
+    (a container kept alive by ``sleep infinity``, with no init), orphaned zombies
+    stay for good, and counted against the process cap they would reap the uid's
+    live work on every tick.
+
+    A process whose main thread exited while other threads run also reads ``Z``,
+    yet is alive and holds memory: only a ``Z`` with one thread left is a zombie.
+    A ``stat`` or ``status`` that cannot be read counts as alive."""
+    try:
+        with open(PROC_PATH / pid / "stat") as f:
+            # pid (comm) state ...; comm may hold spaces and parentheses.
+            if f.read().rpartition(")")[2].split()[:1] != ["Z"]:
+                return False
+        with open(PROC_PATH / pid / "status") as f:
+            return any(line.split() == ["Threads:", "1"] for line in f)
+    except OSError:
+        return False
+
+
 def _resident_bytes(pid: str) -> int:
     """RSS from ``statm``: cheap, but counts a shared page once per process
     mapping it."""
@@ -209,6 +230,8 @@ def _processes(
                 if entry.stat().st_uid != uid:
                     continue
             except OSError:
+                continue
+            if _is_zombie(entry.name):
                 continue
             # counted on the uid alone: it may die before its statm is read
             owned += 1
