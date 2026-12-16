@@ -66,8 +66,12 @@ OUT_DIR = "/var/lib/karotte/out"
 MACHINE_SIZES = ((1, 4), (2, 8), (4, 16), (8, 32))
 """boxd's machine sizes: vCPUs and GiB of memory."""
 TIMEOUT_SECONDS = 24 * 60 * 60
-"""boxd deletes a machine this long after its creation, so a machine Karotte
-lost track of doesn't run for ever."""
+"""boxd deletes a machine this long after its creation at most."""
+LEASE_SECONDS = 10 * 60
+"""While Karotte runs, it keeps the machine's deletion this far ahead, so a
+machine whose Karotte was killed is deleted this long after."""
+RENEW_SECONDS = 60
+"""How often Karotte moves the deletion ahead."""
 READY_TIMEOUT_SECONDS = 180
 KEEPALIVE_SECONDS = 60
 _FREE_DISK_FRACTION = 0.8
@@ -285,8 +289,9 @@ def _stream(client: Any, machine_id: str, command: list[str], out: IO[str]) -> i
 
 def _create(client: Any, role: str, labels: dict[str, str], **kwargs: Any) -> Any:
     """An isolated machine that never sleeps (a quiet run is still a run) and
-    is deleted after :data:`TIMEOUT_SECONDS` at most. If the create doesn't
-    return, the machine it may have made is deleted by its name."""
+    that boxd deletes :data:`LEASE_SECONDS` after Karotte stops renewing it,
+    and :data:`TIMEOUT_SECONDS` after its creation at most. If the create
+    doesn't return, the machine it may have made is deleted by its name."""
     name = _machine_name(role, labels.get(RUN_ID_LABEL, ""))
     labels = {OWNER_LABEL: owner(), ROLE_LABEL: role, **labels}
     try:
@@ -297,7 +302,7 @@ def _create(client: Any, role: str, labels: dict[str, str], **kwargs: Any) -> An
             labels=labels,
             auto_suspend_timeout=0,
             idle_ignore_outbound=False,
-            delete_after=TIMEOUT_SECONDS,
+            delete_after=LEASE_SECONDS,
             **kwargs,
         )
     except BaseException:
@@ -311,7 +316,32 @@ def _create(client: Any, role: str, labels: dict[str, str], **kwargs: Any) -> An
     except BaseException:
         _delete(client, machine)
         raise
+    stop = _leases[machine.id] = threading.Event()
+    end = time.time() + TIMEOUT_SECONDS
+    threading.Thread(
+        target=_renew, args=(client, machine.id, stop, end), daemon=True
+    ).start()
     return machine
+
+
+_leases: dict[str, threading.Event] = {}
+"""Stops the renewal of each machine's deletion, by machine id."""
+
+
+def _renew(client: Any, machine_id: str, stop: threading.Event, end: float) -> None:
+    """Moves the machine's deletion :data:`LEASE_SECONDS` ahead every
+    :data:`RENEW_SECONDS` until ``stop`` is set, never past ``end``."""
+    while not stop.wait(RENEW_SECONDS):
+        seconds = min(LEASE_SECONDS, int(end - time.time()))
+        if seconds <= 0:
+            return  # The last renewal already set the deletion to ``end``.
+        try:
+            _ = client.machines.set_delete_after(machine_id, seconds)
+        except _boxd().errors.NotFoundError:
+            return
+        except Exception as e:  # noqa: BLE001 - the next renewal tries again
+            if not stop.is_set():
+                logger.warning(f"Could not renew the boxd machine {machine_id}: {e}")
 
 
 def _machines(client: Any, labels: dict[str, str]) -> list[Any]:
@@ -347,6 +377,8 @@ def _wait_for_snapshot(
 
 
 def _delete(client: Any, machine: Any) -> None:
+    if stop := _leases.pop(machine.id, None):
+        stop.set()
     try:
         client.machines.delete(machine.id)
     except _boxd().errors.NotFoundError:
