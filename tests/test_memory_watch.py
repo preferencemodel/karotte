@@ -7,6 +7,8 @@ do that can allocate through the gap unwatched.
 """
 
 import os
+import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,6 +20,7 @@ from karotte.memory_watch import (
     FileWatch,
     MemoryWatch,
     _Counted,  # pyright: ignore[reportPrivateUsage]
+    _is_zombie,  # pyright: ignore[reportPrivateUsage]
     _processes,  # pyright: ignore[reportPrivateUsage]
     _pss_rollup,  # pyright: ignore[reportPrivateUsage]
     _ram_scratch,  # pyright: ignore[reportPrivateUsage]
@@ -92,6 +95,71 @@ class TestWeighingProcesses:
 
         assert counted.owned > 5
         assert counted.failure is None
+
+    def test_a_zombie_is_not_a_process_to_cap(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Under a PID 1 that never reaps, orphaned agent subshells stay zombies;
+        counted, a cap of one reaped the student's only live worker."""
+        for pid, state, threads in (
+            ("7", "S", 1),
+            ("8", "Z", 1),
+            ("9", "Z", 1),
+            ("11", "Z", 2),  # main thread gone, another still running: alive
+        ):
+            (tmp_path / pid).mkdir()
+            (tmp_path / pid / "stat").write_text(f"{pid} (bash (x)) {state} 1 1 1\n")
+            (tmp_path / pid / "status").write_text(
+                f"Name:\tbash\nThreads:\t{threads}\n"
+            )
+        (tmp_path / "10").mkdir()  # no stat to read: counted
+        monkeypatch.setattr(memory_watch, "PROC_PATH", tmp_path)
+
+        counted = _processes(os.getuid(), budget=3)
+
+        assert counted.owned == 3
+        assert counted.failure is None
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs Linux /proc")
+class TestZombiesOnARealKernel:
+    def test_an_unreaped_child_is_a_zombie_and_we_are_not(self) -> None:
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        try:
+            deadline = time.monotonic() + 5
+            while not _is_zombie(str(pid)):
+                assert time.monotonic() < deadline, "the child never read as a zombie"
+                time.sleep(0.01)
+            assert not _is_zombie(str(os.getpid()))
+        finally:
+            _ = os.waitpid(pid, 0)
+
+    def test_a_process_whose_main_thread_exited_is_not_a_zombie(self) -> None:
+        """Its main thread reads ``Z``, but a thread still runs and holds memory."""
+        exit_call = {"x86_64": 60, "aarch64": 93}.get(os.uname().machine)
+        if exit_call is None:
+            pytest.skip(f"no SYS_exit number for {os.uname().machine}")
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import ctypes, threading, time\n"
+                + "threading.Thread(target=time.sleep, args=(60,)).start()\n"
+                + f"ctypes.CDLL(None).syscall({exit_call}, 0)\n",
+            ]
+        )
+        try:
+            stat = Path(f"/proc/{child.pid}/stat")
+            deadline = time.monotonic() + 10
+            while stat.read_text().rpartition(")")[2].split()[:1] != ["Z"]:
+                assert time.monotonic() < deadline, "the main thread never exited"
+                time.sleep(0.01)
+            assert not _is_zombie(str(child.pid))
+        finally:
+            child.kill()
+            _ = child.wait()
 
 
 class TestWeighingOneProcess:
