@@ -480,6 +480,19 @@ def reset_pid_namespace_probe() -> None:
     _pidns_available = False
 
 
+def _pidns_command(uid_gid: int, argv: Sequence[str]) -> list[str]:
+    return [
+        trusted_binary("unshare"),
+        *_PIDNS_FLAGS,
+        *_setuid_flags(uid_gid),
+        "--",
+        trusted_binary("env"),
+        "--default-signal",
+        "--",
+        *argv,
+    ]
+
+
 def _pid_namespace_available(uid_gid: int) -> bool:
     """Whether student sessions can be put in their own PID namespace.
 
@@ -507,13 +520,7 @@ def _pid_namespace_available(uid_gid: int) -> bool:
         return False
     try:
         result = subprocess.run(
-            [
-                trusted_binary("unshare"),
-                *_PIDNS_FLAGS,
-                *_setuid_flags(uid_gid),
-                "--",
-                "true",
-            ],
+            _pidns_command(uid_gid, [trusted_binary("true")]),
             preexec_fn=_make_root_preexec(uid_gid),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -607,13 +614,7 @@ def student_session_command(
     # The network namespace is unshared by the already-demoted student inside
     # the PID namespace, exactly as it is without one.
     inner = wrap_to_disable_networking(argv) if disable_networking else argv
-    pidns_argv = [
-        trusted_binary("unshare"),
-        *_PIDNS_FLAGS,
-        *_setuid_flags(uid_gid),
-        "--",
-        *inner,
-    ]
+    pidns_argv = _pidns_command(uid_gid, inner)
     root_preexec = _make_root_preexec(uid_gid, *chown_fds)
     join = _confinement_preexec()
     if join is None:
