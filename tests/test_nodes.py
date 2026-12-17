@@ -1,3 +1,4 @@
+import os
 import socket
 import time
 from collections.abc import Callable
@@ -174,3 +175,19 @@ def test_several_nodes_are_refused_on_gvisor(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(nodes, "network_needs_namespace", lambda: True)
     with pytest.raises(RuntimeError, match="gVisor can't run a task on several nodes"):
         _ = start_head("cluster", [8001])
+
+
+def test_a_root_session_starts_with_the_harness_environment_but_no_secret(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """sshd starts a session with no environment: a judge's python would lose
+    PYTHONSAFEPATH and import from a directory the student can write."""
+    monkeypatch.setattr(os, "environ", {
+        "PYTHONSAFEPATH": "1",
+        "PATH": "/opt/a b:/usr/bin",
+        NODE_KEY_ENV: "key",
+        "QUOTED": 'a"b',
+        "LINES": "a\nb",
+    })  # fmt: skip
+
+    assert nodes._harness_env() == '"PYTHONSAFEPATH=1" "PATH=/opt/a b:/usr/bin"'  # pyright: ignore[reportPrivateUsage]

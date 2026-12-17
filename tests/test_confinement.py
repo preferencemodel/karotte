@@ -1000,6 +1000,7 @@ def iptables(monkeypatch: pytest.MonkeyPatch) -> FakeIptables:
     monkeypatch.setattr(
         confinement, "_own_addresses", lambda: (["10.1.2.3"], ["2001:db8::5"])
     )
+    monkeypatch.setattr(confinement, "_loopback_resolvers", lambda: list[str]())
     return fake
 
 
@@ -1123,6 +1124,17 @@ class TestRestrictToInternalNetwork:
         rules = self.block(iptables, blocked_ports=[8123])
 
         assert rules[0].endswith("-p tcp --dport 8123 -j DROP")
+        assert rules[1].endswith("-d 127.0.0.0/8 -j ACCEPT")
+
+    def test_a_loopback_resolver_is_refused_before_the_localhost_allowance(
+        self, iptables: FakeIptables, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A container engine's resolver on a network it made listens on
+        127.0.0.11 and forwards to the internet: DNS would carry data out."""
+        monkeypatch.setattr(confinement, "_loopback_resolvers", lambda: ["127.0.0.11"])
+        rules = self.block(iptables)
+
+        assert rules[0].endswith("--uid-owner student -d 127.0.0.11 -j REJECT")
         assert rules[1].endswith("-d 127.0.0.0/8 -j ACCEPT")
 
     def test_allowed_ips_are_accepted(self, iptables: FakeIptables) -> None:
@@ -1445,6 +1457,17 @@ class TestFirewallTolerance:
         assert len(iptables.rules) == 2
 
 
+def test_loopback_resolvers_are_read_from_resolv_conf(tmp_path: Path) -> None:
+    resolv_conf = tmp_path / "resolv.conf"
+    _ = resolv_conf.write_text(
+        "# made by the engine\nsearch example.internal\nnameserver 127.0.0.11\n"
+        + "nameserver 127.0.0.1\nnameserver 10.0.0.2\nnameserver ::1\nnameserver\n"
+    )
+
+    assert confinement._loopback_resolvers(resolv_conf) == ["127.0.0.11"]  # pyright: ignore[reportPrivateUsage]
+    assert confinement._loopback_resolvers(tmp_path / "missing") == []  # pyright: ignore[reportPrivateUsage]
+
+
 class TestFirewallCanaries:
     def _route_table(self, tmp_path: Path, gateway_hex: str | None) -> Path:
         table = tmp_path / "route"
@@ -1476,11 +1499,13 @@ class TestFirewallCanaries:
     ) -> None:
         monkeypatch.delenv(STUDENT_NETWORK_ENV_VAR, raising=False)
         monkeypatch.setattr(confinement, "_default_gateway", lambda: "192.168.64.1")
+        monkeypatch.setattr(confinement, "_loopback_resolvers", lambda: ["127.0.0.11"])
         assert confinement.firewall_canaries() == [
             ("1.1.1.1", 80),
             ("169.254.169.254", 80),
             ("192.168.64.1", 80),
             ("192.168.64.1", 53),
+            ("127.0.0.11", 53),
         ]
 
     def test_allowed_ips_are_not_canaries(
@@ -1490,6 +1515,7 @@ class TestFirewallCanaries:
         reachable by design; reaching it proves nothing about the firewall."""
         monkeypatch.delenv(STUDENT_NETWORK_ENV_VAR, raising=False)
         monkeypatch.setattr(confinement, "_default_gateway", lambda: "192.168.64.1")
+        monkeypatch.setattr(confinement, "_loopback_resolvers", lambda: list[str]())
         assert confinement.firewall_canaries(["192.168.64.1"]) == [
             ("1.1.1.1", 80),
             ("169.254.169.254", 80),

@@ -321,6 +321,12 @@ class Confinement:
                 f"{iptables} -A OUTPUT -m owner --uid-owner {owner} -p tcp --dport {port} -j DROP"
                 for port in (blocked_ports or [])
             ],
+            # Refuse a resolver on a loopback address of its own: it would
+            # carry the student's data out as DNS. Before the localhost ACCEPT.
+            *[
+                f"{iptables} -A OUTPUT -m owner --uid-owner {owner} -d {ip} -j {reject}"
+                for ip in ([] if internal else _loopback_resolvers())
+            ],
             # Allow localhost
             f"{iptables} -A OUTPUT -m owner --uid-owner {owner} -d 127.0.0.0/8 -j ACCEPT",
             # Allow the sandbox's own addresses (a server the student runs,
@@ -584,6 +590,31 @@ def _own_addresses() -> tuple[list[str], list[str]]:
     return sorted(v4), sorted(v6)
 
 
+_RESOLV_CONF = Path("/etc/resolv.conf")
+
+
+def _loopback_resolvers(resolv_conf: Path | None = None) -> list[str]:
+    """The sandbox's resolvers that listen on a loopback address of their own,
+    as a container engine's does on a network it made. ``127.0.0.1`` is left
+    out: the student's own servers live there."""
+    try:
+        lines = (resolv_conf or _RESOLV_CONF).read_text().splitlines()
+    except OSError:
+        return []
+    resolvers: set[str] = set()
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 2 or fields[0] != "nameserver":
+            continue
+        try:
+            ip = ipaddress.ip_address(fields[1])
+        except ValueError:
+            continue
+        if ip.version == 4 and ip.is_loopback and str(ip) != "127.0.0.1":
+            resolvers.add(str(ip))
+    return sorted(resolvers)
+
+
 _METADATA_ADDRESS = "169.254.169.254"
 _PUBLIC_ADDRESS = "1.1.1.1"
 _SELF_TEST_TIMEOUT_SECONDS = 1.0
@@ -605,6 +636,7 @@ def firewall_canaries(allowed_ips: Sequence[str] = ()) -> list[tuple[str, int]]:
         gateway = _default_gateway()
         if gateway is not None:
             canaries += [(gateway, 80), (gateway, 53)]
+        canaries += [(resolver, 53) for resolver in _loopback_resolvers()]
     allowed = set(allowed_ips)
     return [(host, port) for host, port in canaries if host not in allowed]
 

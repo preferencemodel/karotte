@@ -30,7 +30,7 @@ from pydantic import BaseModel
 from karotte.confinement import get_confinement, network_needs_namespace
 from karotte.container import NODE_KEY_ENV, demoted_uid_gid
 from karotte.hardware import node_count
-from karotte.subprocess import make_preexec, student_env
+from karotte.subprocess import is_harness_secret_env, make_preexec, student_env
 from karotte.trusted_bin import trusted_binary
 
 NODE_PEERS_ENV = "KAROTTE_NODE_PEERS"
@@ -237,11 +237,22 @@ def _install_harness() -> None:
     _write(
         _HARNESS_CONFIG,
         f"HostKey {_NODE_KEY}\nAuthorizedKeysFile {_NODE_PUBLIC_KEY}\n{_SSHD_CONFIG}"
-        + "PermitRootLogin prohibit-password\nAllowUsers root\n",
-        0o644,
+        + f"PermitRootLogin prohibit-password\nAllowUsers root\nSetEnv {_harness_env()}\n",
+        0o600,
     )
     Path("/run/sshd").mkdir(mode=0o755, exist_ok=True)
     _serve(HARNESS_PORT, _harness_session)
+
+
+def _harness_env() -> str:
+    """This process's environment, for a root session to start with as a judge
+    on node 0 does: sshd alone gives it none, and ``PYTHONSAFEPATH`` would be
+    gone. Without the harness's secrets, and what sshd's quoting can't carry."""
+    return " ".join(
+        f'"{name}={value}"'
+        for name, value in os.environ.items()
+        if not is_harness_secret_env(name) and not set(name + value) & set('"\\\n')
+    )
 
 
 def _configure(setup: NodeSetup) -> None:

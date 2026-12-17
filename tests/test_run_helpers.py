@@ -1792,6 +1792,7 @@ def _fixed_network_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.setenv("KAROTTE_DEMOTE_ID", "1000")
     own: tuple[list[str], list[str]] = (["10.1.2.3"], [])
     monkeypatch.setattr("karotte.confinement._own_addresses", lambda: own)
+    monkeypatch.setattr("karotte.confinement._loopback_resolvers", lambda: list[str]())
 
 
 class TestMaybeBlockInternetGvisor:

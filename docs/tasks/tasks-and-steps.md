@@ -166,6 +166,7 @@ def pre_hook(self):
 
 Without `as_root`, a command runs as the student, like the agent's own `ssh` to that node.
 With it, the command runs as root, on a channel the student can't use: use it to set a node up, to read results, and to inject faults (`kill`, `iptables`, `tc`).
+A root command starts with the image's environment (`PATH`, `PYTHONSAFEPATH`), as a judge on node 0 does.
 That channel is port 2222 on the node's one network interface, so a rule that cuts a node off must leave this port open.
 
 `run` returns when the command and everything it started have closed their output, as `ssh` does: start a daemon in the background, with its output in a file.
