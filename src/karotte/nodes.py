@@ -4,7 +4,8 @@ The launcher starts ``karotte run`` on node 0 and ``karotte node`` on the
 others, each with the same ``KAROTTE_NODE_PEERS`` and ``KAROTTE_NODE_KEY``.
 Every node serves two OpenSSH channels: the student's on port 22, where each
 session is the student under its confinement, and the harness's on
-:data:`HARNESS_PORT`, as root and only to the node key."""
+:data:`HARNESS_PORT`, as root and only to the node key. The node key also logs
+the harness in as the student, so it depends on no file the student uses."""
 
 from __future__ import annotations
 
@@ -250,10 +251,16 @@ def _configure(setup: NodeSetup) -> None:
             socket.sethostname(name)
         except OSError as e:
             logger.warning(f"Could not set this node's hostname to {name}: {e}")
-    uid = _student_uid()
-    _write(_STUDENT_KEY, setup.student_key, 0o600, uid)
-    _write(_STUDENT_PUBLIC_KEY, setup.student_public_key, 0o644)
-    _write(_STUDENT_HOST_KEY, key_pair()[0], 0o600, uid)
+    # Root's, and the student's only to read: OpenSSH takes a key file the
+    # user doesn't own, and the student can't swap what its logins rest on.
+    student = _student_uid()
+    _write(_STUDENT_KEY, setup.student_key, 0o640, student)
+    _write(
+        _STUDENT_PUBLIC_KEY,
+        setup.student_public_key + _NODE_PUBLIC_KEY.read_text(),
+        0o644,
+    )
+    _write(_STUDENT_HOST_KEY, key_pair()[0], 0o640, student)
     path = os.environ.get("PATH", "")
     venv = os.environ.get("VIRTUAL_ENV")
     session_env = ""
@@ -327,14 +334,12 @@ def _send(address: str, setup: NodeSetup, deadline: float) -> None:
 def _ssh_argv(address: str, command: str, as_root: bool) -> list[str]:
     if as_root:
         login = [
-            "-i", str(_NODE_KEY),
             "-p", str(HARNESS_PORT),
             "-o", f"UserKnownHostsFile={_KNOWN_HOSTS}",
             "-l", "root",
         ]  # fmt: skip
     else:
         login = [
-            "-i", str(_STUDENT_KEY),
             "-p", str(STUDENT_PORT),
             "-o", "StrictHostKeyChecking=no",
             "-o", "UserKnownHostsFile=/dev/null",
@@ -343,6 +348,7 @@ def _ssh_argv(address: str, command: str, as_root: bool) -> list[str]:
     return [
         trusted_binary("ssh"),
         "-F", "/dev/null",
+        "-i", str(_NODE_KEY),
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=10",
         "-o", "LogLevel=ERROR",
@@ -442,11 +448,11 @@ def key_pair() -> tuple[str, str]:
         return path.read_text(), _public_key(path)
 
 
-def _write(path: Path, text: str, mode: int, owner: int = 0) -> None:
-    """Write ``path`` afresh, never readable beyond ``mode``."""
+def _write(path: Path, text: str, mode: int, group: int = 0) -> None:
+    """Write ``path`` afresh as root's, never readable beyond ``mode``."""
     path.unlink(missing_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
     with os.fdopen(fd, "w") as f:
         os.fchmod(fd, mode)
-        os.fchown(fd, owner, owner)
+        os.fchown(fd, 0, group)
         _ = f.write(text)
