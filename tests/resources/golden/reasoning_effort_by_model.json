@@ -803,6 +803,28 @@
       }
     }
   },
+  "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214": {
+    "None": {
+      "sent_by_karotte": {},
+      "mapped_by_litellm": {}
+    },
+    "min": {
+      "sent_by_karotte": {
+        "reasoning_effort": "low"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "low"
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "reasoning_effort": "max"
+      },
+      "mapped_by_litellm": {
+        "reasoning_effort": "max"
+      }
+    }
+  },
   "together_ai/deepseek-ai/DeepSeek-V3.1": {
     "None": {
       "sent_by_karotte": {},
