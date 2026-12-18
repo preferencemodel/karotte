@@ -89,6 +89,10 @@ class TestLitellmModel:
                 "fireworks_ai/accounts/fireworks/models/glm-5p3",
                 "fireworks_ai/accounts/fireworks/models/glm-5p3",
             ),
+            (
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
+            ),
         ],
     )
     def test_litellm_model(self, model: str, expected: str):
@@ -184,6 +188,7 @@ class TestMaxOutputTokens:
             ("fireworks_ai/accounts/fireworks/models/qwen4-max", 64000),
             ("together_ai/deepseek-ai/DeepSeek-V4.1-Flash-1017", 393216),
             ("fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017", 393216),
+            ("fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214", 393216),
         ],
     )
     def test_max_output_tokens(self, model: str, expected: int):
@@ -294,6 +299,10 @@ class TestReasoningEffort:
                 "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017",
                 ("low", "max"),
             ),
+            (
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
+                ("low", "max"),
+            ),
             ("fireworks_ai/accounts/fireworks/models/glm-5p3", ("low", "max")),
             ("fireworks_ai/accounts/fireworks/models/glm-5p3-flash", ("low", "max")),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", ("low", "xhigh")),
@@ -372,6 +381,10 @@ class TestReasoningEffort:
                 "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017",
                 ("low", "high", "max"),
             ),
+            (
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
+                ("low", "high", "max"),
+            ),
             ("together_ai/zai-org/GLM-5.3", ("low", "high", "max")),
             # Fireworks spells the same checkpoint glm-5p3.
             (
@@ -448,6 +461,10 @@ class TestToolCallRepairs:
             ("together_ai/deepseek-ai/DeepSeek-V4.1-Flash-1017", ("deepseek",)),
             (
                 "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017",
+                ("deepseek",),
+            ),
+            (
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
                 ("deepseek",),
             ),
             ("together_ai/zai-org/GLM-5.3", ()),
@@ -601,6 +618,10 @@ class TestDisplayNames:
             (
                 "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1017",
                 "DeepSeek V4.1 Flash 1017",
+            ),
+            (
+                "fireworks_ai/accounts/fireworks/models/deepseek-v4p1-flash-1214",
+                "DeepSeek V4.1 Flash 1214",
             ),
             ("fireworks_ai/accounts/fireworks/models/qwen3p8-max", "Qwen3.8 Max"),
             ("fireworks_ai/accounts/fireworks/models/qwen4-max", "Qwen4 Max"),

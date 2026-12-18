@@ -139,6 +139,7 @@ _MAX_OUTPUT_TOKENS: dict[str, int] = {
     "gemini-4-argon": 1048576,
     "DeepSeek-V4.1-Flash-1017": 393216,
     "deepseek-v4p1-flash-1017": 393216,
+    "deepseek-v4p1-flash-1214": 393216,
     "muse-spark-1.3": 128000,
     "muse-wonder-1.0": 128000,
     "qwen3p8-max": 128000,
@@ -179,6 +180,7 @@ _REASONING_EFFORT_MODELS: dict[str, tuple[str, ...]] = {
     "DeepSeek-V4-Pro-0813": ("high", "max"),
     "DeepSeek-V4.1-Flash-1017": ("low", "high", "max"),
     "deepseek-v4p1-flash-1017": ("low", "high", "max"),
+    "deepseek-v4p1-flash-1214": ("low", "high", "max"),
     "GLM-5.3": ("low", "high", "max"),
     # The same checkpoint under Fireworks' spelling of the id.
     "glm-5p3": ("low", "high", "max"),
