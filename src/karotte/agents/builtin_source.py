@@ -21,6 +21,7 @@ from litellm import (
 from litellm.types.utils import ModelResponse, ModelResponseStream, StreamingChoices
 from loguru import logger
 
+from karotte.agents.empty_argument_deltas import accept_empty_argument_deltas
 from karotte.agents.provider_chunks import (
     install_provider_chunk_taps,
     tap_provider_chunks,
@@ -51,6 +52,7 @@ from karotte.truncation import truncate_middle
 warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
 
 install_provider_chunk_taps()
+_ = accept_empty_argument_deltas()
 
 # Retry configuration for transient LLM errors (overloaded, rate-limited, etc.)
 # 16 retries lead to a maximum wait time of around 10 minutes
