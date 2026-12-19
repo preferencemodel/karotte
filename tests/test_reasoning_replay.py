@@ -24,6 +24,7 @@ from karotte.schemas.transcript import (
     MessageChunkResetEvent,
     TokenUsageEvent,
 )
+from tests.conftest import Serve
 
 _SIGNATURE = "EqQBCkgIARABGAIiQL+opaque/signature=="
 _SUMMARY = "Let me list the files first."
@@ -136,50 +137,6 @@ _THINK_THEN_CALL_BASH = b"".join(
         _sse("message_stop", {"type": "message_stop"}),
     ]
 )
-
-
-type Serve = Callable[[bytes], list[dict[str, Any]]]
-
-
-@pytest.fixture
-def fake_provider(monkeypatch: pytest.MonkeyPatch) -> Iterator[Serve]:
-    """Answers every call with the given SSE stream; returns the request bodies."""
-    servers: list[HTTPServer] = []
-
-    def serve(stream: bytes) -> list[dict[str, Any]]:
-        bodies: list[dict[str, Any]] = []
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                n = int(self.headers.get("content-length", 0))
-                bodies.append(json.loads(self.rfile.read(n)))
-                self.send_response(200)
-                self.send_header("content-type", "text/event-stream")
-                self.end_headers()
-                self.wfile.write(stream)
-
-            def log_message(self, format: str, *args: Any) -> None:
-                pass
-
-        server = HTTPServer(("127.0.0.1", 0), Handler)
-        servers.append(server)
-        threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
-        ).start()
-
-        acompletion = litellm.acompletion
-
-        async def to_server(**params: Any) -> Any:
-            return await acompletion(
-                **params, api_base=f"http://127.0.0.1:{server.server_port}"
-            )
-
-        monkeypatch.setattr("litellm.acompletion", to_server)
-        return bodies
-
-    yield serve
-    for server in servers:
-        server.shutdown()
 
 
 def _config(model: str, effort: str | None = None) -> EvaluationRunConfig:
