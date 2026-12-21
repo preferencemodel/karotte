@@ -1379,6 +1379,48 @@
       "mapped_by_litellm": {}
     }
   },
+  "vertex_ai/gemini-helium": {
+    "None": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      }
+    },
+    "min": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "minimal"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "minimal"
+        }
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "xhigh"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "xhigh"
+        }
+      }
+    }
+  },
   "vertex_ai/gemini-4-neon": {
     "None": {
       "sent_by_karotte": {
@@ -1632,6 +1674,48 @@
         "thinkingConfig": {
           "thinkingLevel": "high",
           "includeThoughts": true
+        }
+      }
+    }
+  },
+  "gemini/gemini-helium": {
+    "None": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      }
+    },
+    "min": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "minimal"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "minimal"
+        }
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "xhigh"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinkingConfig": {
+          "includeThoughts": true,
+          "thinkingLevel": "xhigh"
         }
       }
     }

@@ -188,6 +188,18 @@ def test_gemini_xhigh_goes_out_as_a_thinking_level():
     assert "reasoning_effort" not in params
 
 
+def test_gemini_minimal_goes_out_as_a_thinking_level():
+    """litellm sends minimal as low for a model its map lookup misses, so karotte
+    sends the level in the thinking config itself."""
+    source = BuiltinSource(_config("vertex_ai/gemini-helium", reasoning_effort="min"))
+    params = source.get_completion_params([Message(role="user", content="Go.")], [])
+    assert params["thinkingConfig"] == {
+        "includeThoughts": True,
+        "thinkingLevel": "minimal",
+    }
+    assert "reasoning_effort" not in params
+
+
 def test_gemini_3_8_flash_effort_gets_past_litellms_cost_map_check():
     """litellm validates reasoning_effort on Gemini against its cost map, which
     predates 3.8 Flash, so without an explicit allowed_openai_params entry the

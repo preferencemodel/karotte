@@ -235,8 +235,9 @@ class GeminiProvider(Provider):
         thinking = params.get("thinkingConfig")
         if effort is None or thinking is None:
             return
-        if effort == "xhigh":
-            # litellm rejects an effort above high but forwards thinkingConfig as is.
+        if effort in ("minimal", "xhigh"):
+            # litellm rejects an effort above high and sends minimal as low for a
+            # model its map lookup misses, but forwards thinkingConfig as is.
             del params["reasoning_effort"]
             params["thinkingConfig"] = {**thinking, "thinkingLevel": effort}
         else:

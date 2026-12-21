@@ -133,6 +133,7 @@ _DEFAULT_MAX_OUTPUT_TOKENS = 64000
 # max_tokens covers thinking *and* response text, so it doubles as the thinking
 # budget on adaptive-thinking models.
 _MAX_OUTPUT_TOKENS: dict[str, int] = {
+    "gemini-helium": 1048576,
     "gemini-4-neon": 1048576,
     "gemini-4-hydrogen": 1048576,
     "gemini-4-carbon": 1048576,
@@ -165,6 +166,7 @@ _CLAUDE_4_6_EFFORT_LEVELS = ("low", "medium", "high", "max")
 _REASONING_EFFORT_MODELS: dict[str, tuple[str, ...]] = {
     "o1": ("low", "medium", "high"),
     "o3": ("low", "medium", "high"),
+    "gemini-helium": ("minimal", "low", "medium", "high", "xhigh"),
     "gemini-4-neon": ("low", "medium", "high", "xhigh"),
     "gemini-4-hydrogen": ("low", "medium", "high"),
     "gemini-4-carbon": ("low", "medium", "high"),
@@ -352,8 +354,9 @@ def _litellm_model(model: str) -> str:
 def _reasoning_request(name: str) -> dict[str, Any]:
     if name.startswith(_CLAUDE_ADAPTIVE_PREFIXES):
         return {"thinking": {"type": "adaptive", "display": "summarized"}}
-    # Gemini 2.0 answers 400 to thinkingConfig, so only 3.x asks for summaries.
-    if name.startswith(("gemini-3", "gemini-4")):
+    # Gemini 2.0 answers 400 to thinkingConfig, so only 3.x and later ask for
+    # summaries; Helium carries no version in its id.
+    if name.startswith(("gemini-3", "gemini-4", "gemini-helium")):
         return {"thinkingConfig": {"includeThoughts": True}}
     # litellm's Responses bridge turns this into reasoning.summary and maps the
     # returned summary onto reasoning_content. It is also what builds the

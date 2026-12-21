@@ -1172,6 +1172,32 @@
       "extra_allowed_openai_params": []
     },
     {
+      "model": "vertex_ai/gemini-helium",
+      "model_display_name": "Gemini Helium",
+      "provider": "vertex_ai",
+      "provider_display_name": "Google Vertex AI",
+      "litellm_model": "vertex_ai/gemini-helium",
+      "max_output_tokens": 1048576,
+      "min_reasoning_effort": "minimal",
+      "max_reasoning_effort": "xhigh",
+      "reasoning_effort_levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "reasoning_request": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      },
+      "supports_sampling_params": true,
+      "tool_call_repairs": [],
+      "requires_api_key": false,
+      "extra_allowed_openai_params": []
+    },
+    {
       "model": "vertex_ai/gemini-4-neon",
       "model_display_name": "Gemini 4 Neon",
       "provider": "vertex_ai",
@@ -1340,6 +1366,32 @@
       "supports_sampling_params": true,
       "tool_call_repairs": [],
       "requires_api_key": false,
+      "extra_allowed_openai_params": []
+    },
+    {
+      "model": "gemini/gemini-helium",
+      "model_display_name": "Gemini Helium",
+      "provider": "gemini",
+      "provider_display_name": "Google",
+      "litellm_model": "gemini/gemini-helium",
+      "max_output_tokens": 1048576,
+      "min_reasoning_effort": "minimal",
+      "max_reasoning_effort": "xhigh",
+      "reasoning_effort_levels": [
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "reasoning_request": {
+        "thinkingConfig": {
+          "includeThoughts": true
+        }
+      },
+      "supports_sampling_params": true,
+      "tool_call_repairs": [],
+      "requires_api_key": true,
       "extra_allowed_openai_params": []
     },
     {
