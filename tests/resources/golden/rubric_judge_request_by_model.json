@@ -1,6 +1,6 @@
 {
-  "claude-opus-5-5": {
-    "model": "anthropic/claude-opus-5-5",
+  "claude-opus-5-6": {
+    "model": "anthropic/claude-opus-5-6",
     "max_tokens": 32000,
     "temperature": "<omitted>",
     "parsed": [
@@ -8,8 +8,8 @@
       "the criterion is met"
     ]
   },
-  "claude-opus-5-6": {
-    "model": "anthropic/claude-opus-5-6",
+  "claude-opus-5-5": {
+    "model": "anthropic/claude-opus-5-5",
     "max_tokens": 32000,
     "temperature": "<omitted>",
     "parsed": [

@@ -4,10 +4,10 @@
 Give it a source to run another environment, without cloning it or cd-ing into it first:
 
 ```sh
-uvx karotte run ./my-env --task my-task --model anthropic/claude-opus-5-5
-uvx karotte run https://github.com/org/repo --task my-task --model anthropic/claude-opus-5-5
-uvx karotte run https://github.com/org/repo/tree/main/envs/my-env --task my-task --model anthropic/claude-opus-5-5
-uvx karotte run "git+ssh://git@example.com/org/repo.git@v1.2#subdirectory=envs/my-env" --task my-task --model anthropic/claude-opus-5-5
+uvx karotte run ./my-env --task my-task --model anthropic/claude-opus-5-6
+uvx karotte run https://github.com/org/repo --task my-task --model anthropic/claude-opus-5-6
+uvx karotte run https://github.com/org/repo/tree/main/envs/my-env --task my-task --model anthropic/claude-opus-5-6
+uvx karotte run "git+ssh://git@example.com/org/repo.git@v1.2#subdirectory=envs/my-env" --task my-task --model anthropic/claude-opus-5-6
 ```
 
 A source is one of:
