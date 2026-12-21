@@ -335,6 +335,12 @@
     "env": {},
     "key_env": null
   },
+  "vertex_ai/gemini-helium": {
+    "provider": "vertex_ai",
+    "model": "gemini-helium",
+    "env": {},
+    "key_env": null
+  },
   "vertex_ai/gemini-4-neon": {
     "provider": "vertex_ai",
     "model": "gemini-4-neon",
@@ -376,6 +382,14 @@
     "model": "gemini-3.7-flash",
     "env": {},
     "key_env": null
+  },
+  "gemini/gemini-helium": {
+    "provider": "gemini",
+    "model": "gemini-helium",
+    "env": {
+      "GEMINI_API_KEY": "test_key"
+    },
+    "key_env": "GEMINI_API_KEY"
   },
   "gemini/gemini-4-neon": {
     "provider": "gemini",
