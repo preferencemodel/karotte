@@ -51,6 +51,58 @@
       }
     }
   },
+  "claude-opus-5-6": {
+    "None": {
+      "sent_by_karotte": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      }
+    },
+    "min": {
+      "sent_by_karotte": {
+        "reasoning_effort": "low",
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "reasoning_effort": "max",
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "max"
+        }
+      }
+    }
+  },
   "claude-fable-5-2": {
     "None": {
       "sent_by_karotte": {
@@ -208,6 +260,58 @@
     }
   },
   "claude-opus-5": {
+    "None": {
+      "sent_by_karotte": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      }
+    },
+    "min": {
+      "sent_by_karotte": {
+        "reasoning_effort": "low",
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "low"
+        }
+      }
+    },
+    "max": {
+      "sent_by_karotte": {
+        "reasoning_effort": "max",
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        }
+      },
+      "mapped_by_litellm": {
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "max"
+        }
+      }
+    }
+  },
+  "claude-sonnet-5-6": {
     "None": {
       "sent_by_karotte": {
         "thinking": {

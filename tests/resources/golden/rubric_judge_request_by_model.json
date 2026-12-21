@@ -8,6 +8,15 @@
       "the criterion is met"
     ]
   },
+  "claude-opus-5-6": {
+    "model": "anthropic/claude-opus-5-6",
+    "max_tokens": 32000,
+    "temperature": "<omitted>",
+    "parsed": [
+      true,
+      "the criterion is met"
+    ]
+  },
   "claude-fable-5-2": {
     "model": "anthropic/claude-fable-5-2",
     "max_tokens": 32000,
@@ -37,6 +46,15 @@
   },
   "claude-opus-5": {
     "model": "anthropic/claude-opus-5",
+    "max_tokens": 32000,
+    "temperature": "<omitted>",
+    "parsed": [
+      true,
+      "the criterion is met"
+    ]
+  },
+  "claude-sonnet-5-6": {
+    "model": "anthropic/claude-sonnet-5-6",
     "max_tokens": 32000,
     "temperature": "<omitted>",
     "parsed": [
