@@ -1,4 +1,9 @@
 {
+  "claude-opus-5-6": {
+    "resolved_agent": "builtin",
+    "is_special_training_model": false,
+    "api_key_required": true
+  },
   "claude-opus-5-5": {
     "resolved_agent": "builtin",
     "is_special_training_model": false,
@@ -20,6 +25,11 @@
     "api_key_required": true
   },
   "claude-opus-5": {
+    "resolved_agent": "builtin",
+    "is_special_training_model": false,
+    "api_key_required": true
+  },
+  "claude-sonnet-5-6": {
     "resolved_agent": "builtin",
     "is_special_training_model": false,
     "api_key_required": true
