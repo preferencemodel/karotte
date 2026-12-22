@@ -236,6 +236,35 @@ async def test_bash_tool_call_with_empty_string_arguments():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    ["null", "[]", '"ls"', "1", "[" * 200_000],
+    ids=["null", "list", "string", "number", "nested_too_deep"],
+)
+async def test_bash_tool_call_with_non_object_arguments(arguments: str):
+    """Test that bash tool calls whose arguments are not a JSON object are handled."""
+    tool_call = ChatCompletionMessageToolCall(
+        id="test_id",
+        function=Function(
+            name="bash",
+            arguments=arguments,
+        ),
+        type="function",
+    )
+    event = ToolCallStartedEvent(tool_call=tool_call)
+
+    async def event_generator():
+        yield event
+
+    with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
+        await stream_transcript_to_stdout(event_generator())
+        output = mock_stdout.getvalue()
+
+    assert "🔧 Calling Bash:" in output
+    assert "Invalid arguments:" in output
+
+
+@pytest.mark.asyncio
 async def test_user_message_with_square_brackets_preserved():
     """Test that square brackets in user messages are preserved and not stripped by Rich markup."""
     message = Message(role="user", content="text1[text2]text3")
