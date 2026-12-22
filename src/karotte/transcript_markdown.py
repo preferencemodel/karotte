@@ -213,14 +213,22 @@ def convert_tool_call_started_event_to_markdown(event: ToolCallStartedEvent):
     if event.tool_call.function.arguments:
         try:
             arguments = json.loads(event.tool_call.function.arguments)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
+            arguments = None
+        else:
+            # `null` is a call with no arguments, the same as `{}`.
+            if arguments is None:
+                arguments = {}
+
+        if not isinstance(arguments, dict):
             markdown += "**Invalid arguments**\n"
             markdown += add_code_block_to_markdown(event.tool_call.function.arguments)
             return markdown
 
         language = None
 
-        if "command" in arguments and arguments["command"].startswith("python -c"):
+        command = arguments.get("command")
+        if isinstance(command, str) and command.startswith("python -c"):
             language = "python"
 
         for key, value in arguments.items():
