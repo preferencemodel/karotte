@@ -34,8 +34,8 @@ _RELEASE_URL = (
 )
 
 _SHA256: dict[str, str] = {
-    "x86": "3685b023d45a1a07c8c559da00088bdf59564920b13a85adad11e13ad6f4d181",
-    "aarch64": "7159d6431fc5ff4c9dea32c62d0b771f5089d14389ec672ae903755bd39374dc",
+    "x86": "1c0648c6ebae998b31b94e5ff9f5d6779332ec4cd6b61b0e68b273905bb7f8c8",
+    "aarch64": "517597153eda8db27efa99b318e663b6e8efb7ea88f0c4131626a77ceda6c018",
 }
 
 
@@ -43,7 +43,7 @@ _SHA256: dict[str, str] = {
 @register_cli_agent
 class MuseCodeAgent(CliAgent):
     name: ClassVar[str] = "muse-code"
-    version: ClassVar[str] = "1.4.20-R8619.1"
+    version: ClassVar[str] = "1.5.4-R11531.1"
     provider_url: ClassVar[str] = "https://api.meta.ai"
     providers: ClassVar[tuple[str, ...]] = ("meta",)
     proxy_via_forwarder: ClassVar[bool] = True
@@ -103,7 +103,15 @@ class MuseCodeAgent(CliAgent):
         return {
             "XDG_CONFIG_HOME": str(self._home / "config"),
             "XDG_DATA_HOME": str(self._home / "data"),
+            # Else Muse keeps state in the student's workdir, which HOME points at.
+            "XDG_STATE_HOME": str(self._home / "state"),
+            # Muse would log elsewhere if this were set; karotte reads it here.
+            "MUSE_SESSIONS_DIR": str(self._sessions),
         }
+
+    @property
+    def _sessions(self) -> Path:
+        return self._home / "data" / "muse" / "sessions"
 
     def _argv(self, instructions: str, prompt_file: Path | None) -> list[str]:
         assert prompt_file is not None
@@ -127,8 +135,9 @@ class MuseCodeAgent(CliAgent):
     def _event_log(self) -> Path | None:
         # Kept once found, so a file the student plants later can't replace it.
         if self._session_log is None:
-            sessions = self._home / "data" / "muse" / "sessions"
-            found = sorted(sessions.glob(f"*/*/*/{self._session_id}/session.jsonl"))
+            found = sorted(
+                self._sessions.glob(f"*/*/*/{self._session_id}/session.jsonl")
+            )
             self._session_log = found[0] if found else None
         return self._session_log
 
