@@ -29,12 +29,12 @@ _RELEASE_URL = (
 
 _SHA256: dict[str, dict[str, str]] = {
     "codex": {
-        "x86_64": "a2342a8f7f68f088be30620ccfe9cb84162c93a6b56177855961cda3ed6be392",
-        "aarch64": "0b99526c185a4425fe96a2214fb7b6a6a7f7c1471883b7afbebe97e15e83e79e",
+        "x86_64": "0509630fd2a65c6dd96b3bb6fdd7e3922c78899b324be86748f6fc3535b8705f",
+        "aarch64": "bb12c2b70cfbdddf9a3026799980a02657e91bf295a94a1490b54f760b869dea",
     },
     "codex-code-mode-host": {
-        "x86_64": "20b0a4bcf332415a5997914c943d04af6c3627af0c379fdbf65400550e352bb4",
-        "aarch64": "b6637ebaa353ea3a934d40e3751289a9a39ed81cf96fe3fa3afea11e3840dc68",
+        "x86_64": "66685c35e777bb019458795df0a1ac4865dd3e3e7c489fc703d45c2198108112",
+        "aarch64": "44d094d45a2d73605ff7fce26c67b6b38499194a7585e3eebadc2f2fd26e1518",
     },
 }
 
@@ -43,7 +43,7 @@ _SHA256: dict[str, dict[str, str]] = {
 @register_cli_agent
 class CodexAgent(CliAgent):
     name: ClassVar[str] = "codex"
-    version: ClassVar[str] = "0.172.0"
+    version: ClassVar[str] = "0.178.0"
     provider_url: ClassVar[str] = "https://api.openai.com"
     providers: ClassVar[tuple[str, ...]] = ("openai",)
     binary: ClassVar[str] = _CODEX_BIN
