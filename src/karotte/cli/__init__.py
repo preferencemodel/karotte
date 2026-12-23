@@ -32,14 +32,17 @@ def _sigterm_handler(_signum: int, _frame: FrameType | None) -> None:
 
 
 def _install_sigterm_handler() -> None:
-    """Make SIGTERM raise KeyboardInterrupt, so an orchestrator-initiated
-    shutdown (k8s, systemd) unwinds through the same teardown paths as Ctrl-C
-    (SIGINT) — tearing down sandboxes and containers instead of orphaning them.
-    Python only turns SIGINT into KeyboardInterrupt by default; SIGTERM
-    otherwise kills the process without running any `finally`/context-manager
-    cleanup.
+    """Make SIGTERM and SIGHUP raise KeyboardInterrupt, so an orchestrator-initiated
+    shutdown (k8s, systemd) or a closed terminal unwinds through the same teardown
+    paths as Ctrl-C (SIGINT) — tearing down sandboxes and containers instead of
+    orphaning them. Python only turns SIGINT into KeyboardInterrupt by default;
+    SIGTERM and SIGHUP otherwise kill the process without running any
+    `finally`/context-manager cleanup. A SIGHUP that is ignored, as under
+    `nohup`, stays ignored.
     """
     signal.signal(signal.SIGTERM, _sigterm_handler)
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, _sigterm_handler)
 
 
 def _version_callback(value: bool) -> None:

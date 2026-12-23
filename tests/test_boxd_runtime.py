@@ -6,6 +6,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -405,6 +406,12 @@ class FakeMachines:
     def set_auto_hibernate_timeout(self, machine_id: str, seconds: int) -> None:
         self._get(machine_id).auto_hibernate = seconds
 
+    def set_delete_after(self, machine_id: str, seconds: int) -> None:
+        if self.fake.renew_errors:
+            raise self.fake.renew_errors.pop(0)
+        self.fake.renewals.append((machine_id, seconds))
+        self.fake.on_renew()
+
     def _get(self, machine_id: str) -> SimpleNamespace:
         return next(m for m in self.fake.created if m.id == machine_id)
 
@@ -497,6 +504,9 @@ class FakeBoxd(ModuleType):
         self.read_error: Exception | None = None
         self.relay_target: int | None = None
         self.on_stream: Callable[[], object] = lambda: None
+        self.renewals: list[tuple[str, int]] = []
+        self.renew_errors: list[Exception] = []
+        self.on_renew: Callable[[], object] = lambda: None
 
     def _get_snapshot(self, name: str, *, org: str | None) -> SimpleNamespace:
         assert org == "my-org"
@@ -538,6 +548,7 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeBoxd:
     monkeypatch.setattr(boxd_runtime, "_client", lambda: fake)
     monkeypatch.setattr(boxd_runtime, "owner", lambda: "me@laptop")
     monkeypatch.setattr(boxd_runtime, "_stopped", set())
+    monkeypatch.setattr(boxd_runtime, "_leases", {})
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("BOXD_ORG", "my-org")
     monkeypatch.delenv("LOGURU_LEVEL", raising=False)
@@ -565,6 +576,8 @@ class TestBuild:
         assert machine.labels["karotte_role"] == "build"
         assert fake.saved == {snapshot_name(env_dir): machine.id}
         assert machine.deleted
+        assert machine.kwargs["delete_after"] == 10 * 60
+        assert not boxd_runtime._leases  # pyright: ignore[reportPrivateUsage]
         [nameservers] = [s for s in fake.scripts if "resolv.conf" in s]
         assert "daemon.json" in nameservers and "nameserver 1.1.1.1" in nameservers
         [build] = fake.streams
@@ -833,7 +846,86 @@ class TestRun:
         assert machine.kwargs["auto_suspend_timeout"] == 0
         assert machine.kwargs["idle_ignore_outbound"] is False
         assert machine.auto_hibernate == 0
-        assert machine.kwargs["delete_after"] == 24 * 60 * 60
+        assert machine.kwargs["delete_after"] == 10 * 60
+
+    def _wait_for_renewals(self, fake: FakeBoxd, count: int) -> None:
+        deadline = time.monotonic() + 5
+        while len(fake.renewals) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+
+    def test_the_deletion_is_renewed_while_the_run_goes_on(
+        self,
+        fake: FakeBoxd,
+        env_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """A killed Karotte stops renewing, so boxd deletes the machine soon."""
+        monkeypatch.setattr(boxd_runtime, "RENEW_SECONDS", 0.01)
+        fake.on_stream = lambda: self._wait_for_renewals(fake, 2)
+
+        self._run(env_dir, tmp_path)
+
+        machine = fake.created[0]
+        assert fake.renewals[:2] == [(machine.id, 10 * 60)] * 2
+        time.sleep(0.05)
+        count = len(fake.renewals)
+        time.sleep(0.1)
+        assert len(fake.renewals) == count
+        assert not boxd_runtime._leases  # pyright: ignore[reportPrivateUsage]
+
+    def test_a_failed_renewal_is_tried_again(
+        self,
+        fake: FakeBoxd,
+        env_dir: Path,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        monkeypatch.setattr(boxd_runtime, "RENEW_SECONDS", 0.01)
+        fake.renew_errors = [FakeBoxdError("unavailable")]
+        fake.on_stream = lambda: self._wait_for_renewals(fake, 1)
+
+        self._run(env_dir, tmp_path)
+
+        assert fake.renewals[0] == (fake.created[0].id, 10 * 60)
+
+    def test_a_renewal_never_passes_the_deadline(
+        self, fake: FakeBoxd, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(boxd_runtime, "RENEW_SECONDS", 0.01)
+        stop = threading.Event()
+        fake.on_renew = stop.set
+
+        boxd_runtime._renew(fake, "id-0", stop, time.time() + 90)  # pyright: ignore[reportPrivateUsage]
+
+        [(machine_id, seconds)] = fake.renewals
+        assert machine_id == "id-0" and 0 < seconds <= 90
+
+    def test_past_the_deadline_the_renewals_end_without_clearing_it(
+        self, fake: FakeBoxd, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Setting 0 would clear the timer and keep the machine for ever."""
+        monkeypatch.setattr(boxd_runtime, "RENEW_SECONDS", 0.01)
+
+        boxd_runtime._renew(fake, "id-0", threading.Event(), time.time() - 1)  # pyright: ignore[reportPrivateUsage]
+
+        assert fake.renewals == []
+
+    def test_a_machine_gone_ends_its_renewals(
+        self, fake: FakeBoxd, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(boxd_runtime, "RENEW_SECONDS", 0.01)
+        fake.renew_errors = [FakeNotFound("id-0")]
+        renew = threading.Thread(
+            target=boxd_runtime._renew,  # pyright: ignore[reportPrivateUsage]
+            args=(fake, "id-0", threading.Event(), time.monotonic() + 3600),
+        )
+
+        renew.start()
+        renew.join(timeout=5)
+
+        assert not renew.is_alive()
+        assert fake.renewals == []
 
     def test_a_create_that_lost_its_reply_leaves_no_machine(
         self, fake: FakeBoxd, env_dir: Path, tmp_path: Path
