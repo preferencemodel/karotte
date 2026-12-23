@@ -244,6 +244,40 @@ class TestTranscriptContext:
         assert "message1" not in result
         assert "message2" not in result
 
+    @pytest.mark.parametrize("tool", [None, "bash"])
+    @pytest.mark.parametrize("last", [1, 2, 3, 4, 5])
+    def test_render_last_keeps_the_last_n(
+        self, transcript: Transcript, tool: str | None, last: int
+    ) -> None:
+        for i in range(3):
+            if tool:
+                self._add_tool_call(
+                    transcript, "bash", f'{{"command": "cmd{i}"}}', f"item{i}", f"tc{i}"
+                )
+            else:
+                transcript.events.append(
+                    MessageAddedEvent(
+                        message=Message(content=f"item{i}", role="assistant")
+                    )
+                )
+
+        result = TranscriptContext(tool=tool, last=last).render(transcript)
+
+        for i in range(3):
+            assert (f"item{i}" in result) == (i >= 3 - last)
+
+    @pytest.mark.parametrize("tool", [None, "bash"])
+    def test_render_last_on_an_empty_transcript(
+        self, transcript: Transcript, tool: str | None
+    ) -> None:
+        assert TranscriptContext(tool=tool, last=3).render(transcript) == ""
+
+    @pytest.mark.parametrize("tool", [None, "bash"])
+    @pytest.mark.parametrize("last", [0, -1, -5])
+    def test_last_below_one_is_rejected(self, tool: str | None, last: int) -> None:
+        with pytest.raises(ValueError, match=f"last must be at least 1, got {last}"):
+            _ = TranscriptContext(tool=tool, last=last)
+
     def test_render_non_string_message_content(self, transcript: Transcript) -> None:
         transcript.events.append(
             MessageAddedEvent(
