@@ -2,6 +2,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
+from markdown_it import MarkdownIt
 
 from karotte.transcript_markdown import add_code_block_to_markdown
 
@@ -79,3 +80,26 @@ class TestLanguageParameter:
     def test_with_json_language(self):
         result = add_code_block_to_markdown({"key": "value"}, language="json")
         assert result.startswith("```json\n")
+
+
+class TestContentWithFences:
+    @pytest.mark.parametrize("ticks", [3, 4, 7])
+    def test_code_block_in_content_stays_inside(self, ticks: int):
+        inner = "`" * ticks
+        content = f"# Usage\n{inner}bash\nmake\n{inner}\n#### Next heading"
+
+        tokens = MarkdownIt().parse(add_code_block_to_markdown(content))
+
+        assert [t.type for t in tokens] == ["fence"]
+        assert tokens[0].content == content + "\n"
+
+    def test_blocks_after_each_other_stay_separate(self):
+        tokens = MarkdownIt().parse(
+            add_code_block_to_markdown({"text": "a"}, language="json")
+            + add_code_block_to_markdown("```\nb\n```")
+        )
+
+        assert [(t.type, t.info) for t in tokens] == [("fence", "json"), ("fence", "")]
+
+    def test_inline_backticks_keep_the_short_fence(self):
+        assert add_code_block_to_markdown("run `make`") == "```\nrun `make`\n```\n\n"

@@ -1,6 +1,7 @@
 """Markdown rendering of transcript events."""
 
 import json
+import re
 from textwrap import dedent
 from typing import Any
 
@@ -16,20 +17,28 @@ from karotte.schemas.transcript import (
 
 
 def add_code_block_to_markdown(content: Any, language: str = "") -> str:
-    markdown = f"```{language}\n"
-
     if isinstance(content, str):
-        markdown += "\n".join(content.splitlines())
+        body = "\n".join(content.splitlines())
         if content:
-            markdown += "\n"
+            body += "\n"
     elif isinstance(content, dict | list):
-        markdown += _format_json(content) + "\n"
+        body = _format_json(content) + "\n"
     else:
-        markdown += f"{content}\n"
+        body = f"{content}\n"
 
-    markdown += "```\n\n"
+    fence = _fence_for(body)
+    return f"{fence}{language}\n{body}{fence}\n\n"
 
-    return markdown
+
+def _fence_for(body: str) -> str:
+    """A fence longer than any run of backticks in ``body``.
+
+    Tool calls and results often contain Markdown. With a fixed fence, a code
+    block in it would end ours early, and the rest would render as headings and
+    text of the transcript itself.
+    """
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
 
 
 def _format_json(content: dict[Any, Any] | list[Any]) -> str:
