@@ -91,9 +91,18 @@ class WebsocketBroadcaster:
             and not self._stop_broadcasting_immediately
             and self._clients[client] < len(self._events)
         ):
+            event = self._events[self._clients[client]]
             try:
-                event = self._events[self._clients[client]]
-                await client.send(event.model_dump_json())
+                payload = event.model_dump_json()
+            except Exception:
+                # It would fail again on every retry and hold up the events after it.
+                logger.exception(
+                    f"Skipping a {type(event).__name__} that can't be sent"
+                )
+                self._clients[client] += 1
+                continue
+            try:
+                await client.send(payload)
                 self._clients[client] += 1
             except ConnectionClosed:
                 self._clients.pop(client, None)

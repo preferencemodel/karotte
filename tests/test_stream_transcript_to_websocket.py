@@ -473,3 +473,31 @@ async def test_server_times_out_if_no_client_connects(monkeypatch: pytest.Monkey
     elapsed = time.time() - start_time
     # Server should have waited (not exited immediately) but eventually timed out
     assert 0.5 <= elapsed < 5
+
+
+@pytest.mark.asyncio
+async def test_an_event_that_cannot_be_serialized_is_skipped():
+    """It must not hold up the events after it, or the event loop."""
+    port = find_free_port()
+    config = WebSocketConfig(host="127.0.0.1", port=port)
+    received: list[Event] = []
+
+    async def run_server():
+        send, recv = anyio.create_memory_object_stream[Event](3)
+        for content in ("before", "\ud83d", "after"):
+            await send.send(
+                MessageAddedEvent(message=Message(role="user", content=content))
+            )
+        await send.aclose()
+        await stream_transcript_to_websocket(config, recv)
+
+    async def run_client():
+        await asyncio.sleep(0.2)
+        async with websockets.connect(f"ws://127.0.0.1:{port}/events") as ws:
+            async for message in ws:
+                received.append(EventAdapter.validate_json(message))
+
+    await asyncio.wait_for(asyncio.gather(run_server(), run_client()), timeout=10)
+
+    contents = [e.message.content for e in received if isinstance(e, MessageAddedEvent)]
+    assert contents == ["before", "after"]
