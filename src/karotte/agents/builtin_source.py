@@ -18,6 +18,7 @@ from litellm import (
     Choices,
     CustomStreamWrapper,
 )
+from litellm.types.utils import Delta as LiteLlmDelta
 from litellm.types.utils import ModelResponse, ModelResponseStream, StreamingChoices
 from loguru import logger
 
@@ -46,6 +47,7 @@ from karotte.schemas.transcript import (
     MessageChunkResetEvent,
     TokenUsageEvent,
 )
+from karotte.text import escape_surrogates_deep
 from karotte.truncation import truncate_middle
 
 # litellm's success logging for Responses API streams dumps a chat usage dict into ResponseAPIUsage.
@@ -339,6 +341,16 @@ def _provider_auth(config: EvaluationRunConfig) -> ProviderAuth:
     return ProviderAuth(api_key=current(config.model_api_key))
 
 
+def _escaped_delta(choice: StreamingChoices) -> Delta:
+    """The choice's delta without lone surrogates, which litellm can't assemble
+    and no request or transcript can encode. Fixes the choice too."""
+    fields = choice.delta.model_dump()
+    escaped = escape_surrogates_deep(fields)
+    if escaped != fields:
+        choice.delta = LiteLlmDelta(**escaped)
+    return Delta(**escaped)
+
+
 @final
 class BuiltinSource:
     """The builtin agent: karotte produces the model's response itself by driving
@@ -390,9 +402,7 @@ class BuiltinSource:
                     if not chunk.choices:
                         continue
                     assert isinstance(chunk.choices[0], StreamingChoices)
-                    yield MessageChunkEvent(
-                        delta=Delta(**chunk.choices[0].delta.model_dump())
-                    )
+                    yield MessageChunkEvent(delta=_escaped_delta(chunk.choices[0]))
 
             except Exception as e:
                 if isinstance(e, litellm.exceptions.AuthenticationError):

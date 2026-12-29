@@ -23,6 +23,7 @@ from karotte.schemas.transcript import (
     ToolCallStartedEvent,
     UnknownEvent,
 )
+from karotte.text import escape_surrogates
 from karotte.truncation import truncate_middle
 from rich.console import Console
 from rich.markup import escape
@@ -104,7 +105,7 @@ async def stream_transcript_to_stdout(event_stream: AsyncIterator[Event]):
                         try:
                             arguments = json.loads(event.tool_call.function.arguments)
                             for line in str(arguments["command"]).splitlines():
-                                print(escape(line))
+                                print(escape(escape_surrogates(line)))
                         except (json.JSONDecodeError, KeyError):
                             print(
                                 f"Invalid arguments: {escape(repr(event.tool_call.function.arguments))}"

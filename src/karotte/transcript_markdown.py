@@ -14,6 +14,7 @@ from karotte.schemas.transcript import (
     ToolCallCompletedEvent,
     ToolCallStartedEvent,
 )
+from karotte.text import escape_surrogates
 
 
 def add_code_block_to_markdown(content: Any, language: str = "") -> str:
@@ -26,6 +27,8 @@ def add_code_block_to_markdown(content: Any, language: str = "") -> str:
     else:
         body = f"{content}\n"
 
+    # Tool arguments can decode to a lone surrogate, which UTF-8 can't encode.
+    body = escape_surrogates(body)
     fence = _fence_for(body)
     return f"{fence}{language}\n{body}{fence}\n\n"
 

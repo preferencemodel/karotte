@@ -60,3 +60,15 @@ def test_submit_answers_with_string_answers_value_does_not_crash():
 
     assert "Submitting Answers" in result
     assert "Invalid answer format" in result
+
+
+def test_a_lone_surrogate_in_the_arguments_is_escaped():
+    event = ToolCallStartedEvent(
+        tool_call=ChatCompletionMessageToolCall(
+            id="test_id",
+            function=Function(name="bash", arguments=r'{"command": "echo \ud83d"}'),
+            type="function",
+        )
+    )
+
+    assert r"echo \ud83d" in convert_tool_call_started_event_to_markdown(event)
