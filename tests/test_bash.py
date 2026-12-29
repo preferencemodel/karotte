@@ -115,6 +115,31 @@ async def test_background_process(bash_tool: bash):
 
 
 @pytest.mark.asyncio
+async def test_background_command_keeps_shell_state(bash_tool: bash):
+    await bash_tool(command="cd /usr\nexport FOO=bar\nsleep 1 &")
+
+    result = await bash_tool(command='pwd; echo "$FOO"')
+    assert _parse_result(result)["stdout"] == "/usr\nbar\n"
+
+
+@pytest.mark.asyncio
+async def test_background_job_can_be_waited_for_in_a_later_call(bash_tool: bash):
+    await bash_tool(command="(sleep 0.2; exit 3) &")
+
+    result = await bash_tool(command='wait "$!"; echo "$?"')
+    assert _parse_result(result)["stdout"] == "3\n"
+
+
+@pytest.mark.asyncio
+async def test_comment_ending_in_ampersand_does_not_hang(bash_tool: bash):
+    result = await bash_tool(command="echo hi # R&D &", timeout_s=5)
+
+    parsed = _parse_result(result)
+    assert parsed["stdout"] == "hi\n"
+    assert "system" not in parsed
+
+
+@pytest.mark.asyncio
 async def test_raises_error_if_no_command_provided(bash_tool: bash):
     with pytest.raises(ValueError, match="No command provided."):
         await bash_tool()
@@ -640,7 +665,7 @@ async def test_timeout_fallback_restart_spares_wrapped_background_jobs(
     monkeypatch.setattr(_BashSession, "_command_kill_timeout_s", 0.5)
 
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"nohup sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=f"(nohup sleep {duration} >/dev/null 2>&1 &)")
     bg_pid = await _find_sleep_pid(duration)
 
     try:
@@ -701,10 +726,10 @@ async def _find_sleep_pid(duration: str, timeout: float = 5.0) -> int:
 
 @pytest.mark.asyncio
 async def test_manual_restart_kills_wrapped_background_jobs(bash_tool: bash):
-    """A command ending in `&` is wrapped in a subshell, so its background job
-    reparents to init and is no longer a child of the shell."""
+    """A job backgrounded in a subshell reparents to init and is no longer a
+    child of the shell."""
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=f"(sleep {duration} >/dev/null 2>&1 &)")
     bg_pid = await _find_sleep_pid(duration)
 
     try:
@@ -1419,7 +1444,7 @@ async def test_timeout_fallback_restart_spares_demoted_wrapped_background_jobs(
     monkeypatch.setattr(_BashSession, "_command_kill_timeout_s", 0.5)
 
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=f"(sleep {duration} >/dev/null 2>&1 &)")
     bg_pid = await _find_sleep_pid(duration)
 
     try:

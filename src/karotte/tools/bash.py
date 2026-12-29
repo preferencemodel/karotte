@@ -730,9 +730,6 @@ class _BashSession:
                 stderr=syntax_error, system=system_msg, exit_code=2
             )
 
-        if command.endswith("&"):
-            command = f"({command})"
-
         self._marker_nonce = secrets.token_hex(8)
         full_command = f"{command}\n{self._epilogue()}"
 
