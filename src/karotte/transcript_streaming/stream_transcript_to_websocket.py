@@ -111,6 +111,8 @@ class WebsocketBroadcaster:
                 if client not in self._clients:
                     break
                 logger.exception(f"Error broadcasting event to client: {e}")
+                # Retried in the next round, after other tasks had a turn.
+                break
 
     def _client_caught_up(self, client: ServerConnection) -> bool:
         """Check if a client has received all events."""

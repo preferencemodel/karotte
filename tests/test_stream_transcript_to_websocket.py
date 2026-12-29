@@ -15,6 +15,7 @@ from karotte.schemas.transcript import (
 )
 from karotte.schemas.websocket_config import WebSocketConfig
 from karotte.transcript_streaming.stream_transcript_to_websocket import (
+    WebsocketBroadcaster,
     stream_transcript_to_websocket,
 )
 from tests.conftest import find_free_port
@@ -501,3 +502,30 @@ async def test_an_event_that_cannot_be_serialized_is_skipped():
 
     contents = [e.message.content for e in received if isinstance(e, MessageAddedEvent)]
     assert contents == ["before", "after"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_send_is_retried_in_the_next_round():
+    class FlakyClient:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+            self.failures: int = 1
+
+        async def send(self, payload: str) -> None:
+            if self.failures:
+                self.failures -= 1
+                raise RuntimeError("not now")
+            self.sent.append(payload)
+
+    broadcaster = WebsocketBroadcaster()
+    client = FlakyClient()
+    broadcaster._clients[client] = 0  # pyright: ignore[reportPrivateUsage, reportArgumentType]
+    await broadcaster.queue_event_for_broadcasting(
+        MessageAddedEvent(message=Message(role="user", content="hi"))
+    )
+
+    await broadcaster._send_outstanding_events_to_all_clients()  # pyright: ignore[reportPrivateUsage]
+    assert client.sent == []
+
+    await broadcaster._send_outstanding_events_to_all_clients()  # pyright: ignore[reportPrivateUsage]
+    assert len(client.sent) == 1

@@ -303,3 +303,27 @@ async def test_the_tap_changes_nothing_else(
     untapped = await _collect_over_transport(body)
 
     assert _without_raw(tapped) == _without_raw(untapped)
+
+
+@pytest.mark.asyncio
+async def test_a_lone_surrogate_from_gemini_is_escaped():
+    def text(text: str, **part: Any) -> dict[str, Any]:
+        part = {"text": text, **part}
+        return {"candidates": [{"content": {"role": "model", "parts": [part]}}]}
+
+    body = _sse(text("think \ud83d", thought=True), text("say \ud83d"), VERTEX_STOP)
+    event = _message_added(await _collect_over_transport(body))
+
+    assert event.message.reasoning_content == r"think \ud83d"
+    assert event.message.content == r"say \ud83ddone"
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_turn_escapes_lone_surrogates_in_its_chunks():
+    part = {"text": "think \ud83d", "thought": True}
+    thinking = {"candidates": [{"content": {"role": "model", "parts": [part]}}]}
+    body = _sse(thinking, VERTEX_RECITATION)
+    event = _message_added(await _collect_over_transport(body))
+
+    assert event.finish_reason == "content_filter"
+    assert r"think \\ud83d" in event.model_dump_json()

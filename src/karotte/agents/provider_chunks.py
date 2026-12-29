@@ -2,8 +2,8 @@
 
 litellm turns every provider block into `content_filter` and throws away the
 provider's own reason. To keep it, we wrap the litellm parsers that see the raw
-chunks and hold on to the last few of each turn. The wrapper only reads. A parser
-that litellm has moved is skipped with a warning.
+chunks and hold on to the last few of each turn. The wrapper changes a chunk only
+to escape lone surrogates. A parser that litellm has moved is skipped with a warning.
 """
 
 import copy
@@ -14,6 +14,8 @@ from importlib import import_module
 from typing import Any
 
 from loguru import logger
+
+from karotte.text import escape_surrogates_deep
 
 # litellm classes whose `chunk_parser` receives the provider's raw chunks.
 PROVIDER_CHUNK_PARSERS = (
@@ -54,11 +56,17 @@ def _tap_parser(module: str, cls: str) -> bool:
     if getattr(original, "_taps_provider_chunks", False):
         return True
 
-    # Pass litellm's arguments through as they are.
     @functools.wraps(original)
     def chunk_parser(*args: Any, **kwargs: Any) -> Any:
         chunks = _current_turn_chunks.get()
         chunk = kwargs.get("chunk", args[1] if len(args) > 1 else None)
+        if isinstance(chunk, dict):
+            # litellm's Gemini parser can't encode a lone surrogate in the text.
+            chunk = escape_surrogates_deep(chunk)
+            if "chunk" in kwargs:
+                kwargs["chunk"] = chunk
+            else:
+                args = (*args[:1], chunk, *args[2:])
         if chunks is not None and isinstance(chunk, dict):
             try:
                 # Copy it: the parser may change the dict.

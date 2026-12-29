@@ -41,6 +41,7 @@ from karotte.schemas.transcript import (
     ToolCallStartedEvent,
     UsageSource,
 )
+from karotte.text import escape_surrogates_deep
 
 
 def parse_stream(lines: Iterable[str]) -> Iterator[Event]:
@@ -238,7 +239,7 @@ def _read_file_image(text: str) -> ImageContent | None:
     if not text.startswith("{"):
         return None
     try:
-        record = json.loads(text)
+        record = escape_surrogates_deep(json.loads(text))
     except (ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("type") != "ReadFile":
