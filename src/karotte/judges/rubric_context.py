@@ -71,11 +71,15 @@ class TranscriptContext(RubricContext):
     Args:
         tool: If set, only include tool calls. Use a specific name to filter
               by tool, or "*" to include all tool calls.
-        last: If set, only include the last N matching items.
+        last: If set, only include the last N matching items. Must be at least 1.
     """
 
     tool: str | None = None
     last: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.last is not None and self.last < 1:
+            raise ValueError(f"last must be at least 1, got {self.last}")
 
     def render(self, transcript: Transcript) -> str:
         if self.tool is not None:
