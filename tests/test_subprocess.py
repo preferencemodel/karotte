@@ -3,6 +3,7 @@
 import contextlib
 import os
 import pwd
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -1204,7 +1205,12 @@ def test_student_session_runs_under_a_pid_namespace_on_gvisor(
     assert argv[0] == trusted_binary("unshare")
     for flag in ("--pid", "--fork", "--mount-proc", "--kill-child=SIGKILL"):
         assert flag in argv, f"{flag} missing from {argv}"
-    assert argv[argv.index("--") + 1 :] == ["bash"]
+    assert argv[argv.index("--") + 1 :] == [
+        trusted_binary("env"),
+        "--default-signal",
+        "--",
+        "bash",
+    ]
 
 
 def test_student_session_demotes_via_unshare_not_the_preexec(
@@ -1310,10 +1316,57 @@ def test_student_session_nests_the_network_namespace_inside(
     argv, _preexec = student_session_command(["bash"], disable_networking=True)
 
     inner = argv[argv.index("--") + 1 :]
-    assert inner == wrap_to_disable_networking(["bash"])
+    assert inner == [
+        trusted_binary("env"),
+        "--default-signal",
+        "--",
+        *wrap_to_disable_networking(["bash"]),
+    ]
     assert "--net" not in argv[: argv.index("--")], (
         "the outer unshare runs as root; a --net there would not be the "
         "unprivileged, user-namespace-owned netns we have today"
+    )
+
+
+def test_student_session_probe_exercises_the_signal_reset(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("KAROTTE_SANDBOX", "gvisor")
+    monkeypatch.setenv("KAROTTE_DEMOTE_ID", "1000")
+    probes = _probe_returns(monkeypatch, 0)
+
+    _ = student_session_command(["bash"], disable_networking=False)
+
+    assert len(probes) == 1
+    probe = probes[0]
+    assert probe[probe.index("--") + 1 :] == [
+        trusted_binary("env"),
+        "--default-signal",
+        "--",
+        trusted_binary("true"),
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux env --default-signal check")
+def test_env_default_signal_clears_ignored_sigterm_and_sigint():
+    def ignore_int_and_term() -> None:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+
+    subprocess.check_call(
+        [
+            trusted_binary("env"),
+            "--default-signal",
+            "--",
+            sys.executable,
+            "-c",
+            (
+                "import signal; "
+                "assert signal.getsignal(signal.SIGINT) is signal.default_int_handler; "
+                "assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL"
+            ),
+        ],
+        preexec_fn=ignore_int_and_term,
     )
 
 
