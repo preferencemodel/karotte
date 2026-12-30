@@ -107,6 +107,7 @@ async def test_misbehavior_in_pre_scoring_hook_scores_zero():
     assert scoring.score == 0.0
     assert scoring.continue_task is False
     assert "student deleted the grader" in scoring.metadata["misbehavior"]
+    assert scoring.metadata["misbehavior_type"] == "StudentMisbehaviorError"
 
 
 @pytest.mark.asyncio
@@ -126,6 +127,7 @@ async def test_unreapable_cohort_scores_zero():
 
     assert scoring.score == 0.0
     assert "Failed to reap" in scoring.metadata["misbehavior"]
+    assert scoring.metadata["misbehavior_type"] == "UnreapableCohortError"
 
 
 @pytest.mark.asyncio
