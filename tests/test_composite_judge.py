@@ -231,6 +231,16 @@ class TestDecidingJudge:
 
         assert judge.evaluate(transcript).metadata["kind"] == "b"
 
+    def test_its_keys_and_the_details_of_others_do_not_collide(
+        self, transcript: Transcript
+    ) -> None:
+        judge = _Report(log="a" * 300) & _Report(detail_1="short")
+        metadata = judge.evaluate(transcript).metadata
+
+        assert metadata["detail_1"] == "short"
+        assert metadata["detail_2"] == "a" * 300
+        assert "→ detail_2 (300 chars)" in metadata["judges"]
+
     @pytest.mark.parametrize("composite", [AndJudge, OrJudge])
     def test_a_scoring_script_that_crashes_is_told(
         self, transcript: Transcript, composite: type[AndJudge | OrJudge]

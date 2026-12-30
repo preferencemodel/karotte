@@ -23,6 +23,18 @@ def _heading(name: str, scoring: Scoring) -> str:
     return f"{icon} {name} (score: {scoring.score})"
 
 
+def _ref_to(text: str, refs: dict[str, str]) -> str:
+    """The key in ``refs`` that has ``text``: an existing one, or a new ``detail_N``."""
+    for key, known in refs.items():
+        if known == text:
+            return key
+    number = 1
+    while (ref := f"detail_{number}") in refs:
+        number += 1
+    refs[ref] = text
+    return ref
+
+
 def _format_metadata_tree(
     metadata: Any, prefix: str, refs: dict[str, str]
 ) -> list[str]:
@@ -37,8 +49,7 @@ def _format_metadata_tree(
         branch = "└─ " if last else "├─ "
         text = _format_value(value)
         if len(text) > _MAX_INLINE_CHARS:
-            named = sum(ref.startswith("detail_") for ref in refs.values())
-            ref = refs.setdefault(text, f"detail_{named + 1}")
+            ref = _ref_to(text, refs)
             preview = text[:_PREVIEW_CHARS].splitlines()[0].rstrip()
             text = f"{preview}… → {ref} ({len(text):,} chars)"
 
@@ -115,13 +126,10 @@ class _CompositeJudge(Judge):
         own: dict[str, Any] = dict(decided) if isinstance(decided, dict) else {}
         own.pop("judges", None)
         # A long value is there once: the tree names the key that has it.
-        refs: dict[str, str] = {}
-        for key, value in own.items():
-            if len(text := _format_value(value)) > _MAX_INLINE_CHARS:
-                refs.setdefault(text, key)
+        refs = {key: _format_value(value) for key, value in own.items()}
         lines = [_heading(root.name, scoring), *_format_tree(root, "", refs)]
         metadata = {**own, "judges": "\n".join(lines)}
-        metadata |= {ref: text for text, ref in refs.items() if ref not in own}
+        metadata |= {ref: text for ref, text in refs.items() if ref not in own}
         return Scoring(scoring.score, metadata, scoring.continue_task)
 
     def _evaluate(self, transcript: Transcript) -> _Evaluated:
