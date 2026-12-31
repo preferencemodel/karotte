@@ -190,3 +190,21 @@ async def test_arguments_nested_up_to_the_limit_reach_the_tool(
     _ = await _completed(tool_call, mcp_client)
 
     assert "_error" not in json.loads(tool_call.function.arguments)
+
+
+@pytest.mark.asyncio
+async def test_a_number_that_is_too_long_gives_an_error_result(
+    mcp_client: Client[FastMCPTransport],
+):
+    """Python refuses to parse an integer of more than 4,300 digits."""
+    tool_call = _call("echo", '{"text": ' + "9" * 5000 + "}")
+
+    completed = await _completed(tool_call, mcp_client)
+
+    assert completed.result.is_error
+    assert completed.result.content[0].text == (  # pyright: ignore[reportAttributeAccessIssue]
+        "Error: Tool arguments contain a number that is too long"
+    )
+    assert json.loads(tool_call.function.arguments) == {
+        "_error": "original arguments contain a number that is too long"
+    }

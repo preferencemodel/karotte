@@ -225,7 +225,7 @@ def convert_tool_call_started_event_to_markdown(event: ToolCallStartedEvent):
     if event.tool_call.function.arguments:
         try:
             arguments = json.loads(event.tool_call.function.arguments)
-        except (json.JSONDecodeError, RecursionError):
+        except (ValueError, RecursionError):
             arguments = None
         else:
             # `null` is a call with no arguments, the same as `{}`.

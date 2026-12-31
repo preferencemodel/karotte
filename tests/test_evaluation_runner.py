@@ -2303,6 +2303,14 @@ class TestFixXaiArguments:
     def test_preserves_malformed_json(self):
         assert _fix_xai_arguments('{"file_path": ') == '{"file_path": '
 
+    @pytest.mark.parametrize(
+        "text",
+        ['{"timeout": ' + "9" * 5000 + "}", '{"a":' * 200_000 + "1" + "}" * 200_000],
+        ids=["number_too_long", "nested_too_deep"],
+    )
+    def test_preserves_json_that_python_cannot_parse(self, text: str):
+        assert _fix_xai_arguments(text) == text
+
     def test_preserves_non_object_json(self):
         assert _fix_xai_arguments("[1, 2]") == "[1, 2]"
 

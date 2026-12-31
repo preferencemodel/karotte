@@ -40,11 +40,11 @@ def test_tool_call_with_invalid_json_does_not_crash():
 
 @pytest.mark.parametrize(
     "arguments",
-    ["[]", '"ls"', "1", "[" * 200_000],
-    ids=["list", "string", "number", "nested_too_deep"],
+    ["[]", '"ls"', "1", "[" * 200_000, '{"timeout": ' + "9" * 5000 + "}"],
+    ids=["list", "string", "number", "nested_too_deep", "number_too_long"],
 )
 def test_tool_call_with_non_object_arguments_does_not_crash(arguments: str):
-    """Test that tool calls whose arguments are not a JSON object are shown as invalid."""
+    """Test that tool calls whose arguments don't parse to a JSON object are shown as invalid."""
     result = convert_tool_call_started_event_to_markdown(
         _tool_call_started("bash", arguments)
     )

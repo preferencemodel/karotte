@@ -238,11 +238,11 @@ async def test_bash_tool_call_with_empty_string_arguments():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "arguments",
-    ["null", "[]", '"ls"', "1", "[" * 200_000],
-    ids=["null", "list", "string", "number", "nested_too_deep"],
+    ["null", "[]", '"ls"', "1", "[" * 200_000, '{"timeout": ' + "9" * 5000 + "}"],
+    ids=["null", "list", "string", "number", "nested_too_deep", "number_too_long"],
 )
 async def test_bash_tool_call_with_non_object_arguments(arguments: str):
-    """Test that bash tool calls whose arguments are not a JSON object are handled."""
+    """Test that bash tool calls whose arguments don't parse to a JSON object are handled."""
     tool_call = ChatCompletionMessageToolCall(
         id="test_id",
         function=Function(

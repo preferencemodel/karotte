@@ -494,8 +494,8 @@ def _fix_xai_arguments(text: str) -> str:
     """Repair the ways Grok mangles the quoting of string tool-call arguments."""
     try:
         args = json.loads(text)
-    except json.JSONDecodeError:
-        # Malformed JSON is handled downstream in the tool-call executor.
+    except (ValueError, RecursionError):
+        # Arguments that can't be parsed are handled downstream in the tool-call executor.
         return text
     if not isinstance(args, dict):
         return text

@@ -104,7 +104,7 @@ async def stream_transcript_to_stdout(event_stream: AsyncIterator[Event]):
                         print("\n\n🔧 Calling Bash:")
                         try:
                             arguments = json.loads(event.tool_call.function.arguments)
-                        except (json.JSONDecodeError, RecursionError):
+                        except (ValueError, RecursionError):
                             arguments = None
 
                         if isinstance(arguments, dict) and "command" in arguments:
