@@ -311,6 +311,15 @@ async def _execute_tool_calls(
                 result="Error: Invalid JSON in tool arguments",
                 is_error=True,
             )
+        except ValueError:
+            # Python refuses to parse an integer of more than 4,300 digits.
+            tool_call.function.arguments = json.dumps(
+                {"_error": "original arguments contain a number that is too long"}
+            )
+            result = _build_call_tool_result(
+                result="Error: Tool arguments contain a number that is too long",
+                is_error=True,
+            )
         else:
             if _nested_deeper_than(arguments, MAX_ARGUMENT_DEPTH):
                 result = _reject_nested_too_deep(tool_call)
