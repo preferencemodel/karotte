@@ -314,6 +314,16 @@ async def _execute_tool_calls(
         else:
             if _nested_deeper_than(arguments, MAX_ARGUMENT_DEPTH):
                 result = _reject_nested_too_deep(tool_call)
+            elif _has_lone_surrogate(arguments):
+                # The MCP client can't encode one as UTF-8, and trying ends the run.
+                tool_call.function.arguments = json.dumps(
+                    {"_error": "original arguments contain an unpaired surrogate"}
+                )
+                result = _build_call_tool_result(
+                    result="Error: Tool arguments contain an unpaired surrogate escape "
+                    + "(\\ud800 to \\udfff)",
+                    is_error=True,
+                )
             elif arguments is None or isinstance(arguments, dict):
                 result = await mcp_client.call_tool_mcp(
                     tool_call.function.name, cast("dict[str, Any]", arguments)
@@ -357,6 +367,14 @@ def _nested_deeper_than(value: Any, limit: int) -> bool:
         if not level:
             return False
     return True
+
+
+def _has_lone_surrogate(value: Any) -> bool:
+    try:
+        _ = json.dumps(value, ensure_ascii=False).encode()
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def _build_call_tool_result(result: str, is_error: bool) -> CallToolResult:

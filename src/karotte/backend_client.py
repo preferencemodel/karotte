@@ -17,6 +17,7 @@ from tenacity import (
 )
 
 from karotte.schemas.transcript import MessageAddedEvent
+from karotte.text import escape_surrogates_deep
 
 DEFAULT_TOKEN_PATH = Path("/var/run/secrets/service-account-token")
 
@@ -193,7 +194,7 @@ class BackendClient:
             if e.response.status_code == 404:
                 return None
             raise
-        return MessageAddedEvent.model_validate(response.json())
+        return MessageAddedEvent.model_validate(escape_surrogates_deep(response.json()))
 
     async def delete_message(self, run_id: str) -> bool:
         response = await self._post(

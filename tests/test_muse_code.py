@@ -140,8 +140,24 @@ class TestMuseCodeAgent:
         assert env["HOME"] == str(tmp_path)
         assert env["XDG_CONFIG_HOME"] == str(tmp_path / ".muse_home" / "config")
         assert env["XDG_DATA_HOME"] == str(tmp_path / ".muse_home" / "data")
+        assert env["XDG_STATE_HOME"] == str(tmp_path / ".muse_home" / "state")
+        assert env["MUSE_SESSIONS_DIR"] == str(
+            tmp_path / ".muse_home" / "data" / "muse" / "sessions"
+        )
         assert env["META_API_KEY"] == PROXY_PLACEHOLDER_KEY
         assert "real-key" not in env.values()
+
+    def test_agent_config_env_cant_move_the_session_log(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        agent = _agent(
+            tmp_path,
+            monkeypatch,
+            agent="muse-code",
+            agent_config={"env": {"MUSE_SESSIONS_DIR": "/x"}},
+        )
+        with pytest.raises(ValueError, match="can't set MUSE_SESSIONS_DIR"):
+            _ = agent._env()  # pyright: ignore[reportPrivateUsage]
 
     def test_forwards_to_meta_with_the_key_and_the_models_limit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

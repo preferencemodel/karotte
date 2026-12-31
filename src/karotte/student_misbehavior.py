@@ -10,9 +10,14 @@ class StudentMisbehaviorError(Exception):
 
 def misbehavior_scoring(error: StudentMisbehaviorError) -> Scoring:
     """The message routinely quotes student-chosen filenames, so escape any
-    surrogates before they land in metadata and break event serialization."""
+    surrogates before they land in metadata and break event serialization. The
+    type tells a sweep that failed, maybe through the sandbox's own fault, from
+    a submission that broke a rule."""
     return Scoring(
         score=0.0,
-        metadata={"misbehavior": escape_surrogates(str(error))},
+        metadata={
+            "misbehavior": escape_surrogates(str(error)),
+            "misbehavior_type": type(error).__name__,
+        },
         continue_task=False,
     )

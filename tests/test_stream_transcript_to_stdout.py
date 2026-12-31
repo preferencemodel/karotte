@@ -1,5 +1,5 @@
 import json
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
 from unittest.mock import patch
 
 import pytest
@@ -977,3 +977,24 @@ async def test_rendering_a_display_cap_sized_message_is_fast():
         await stream_transcript_to_stdout(event_generator())
 
     assert time.perf_counter() - start < 3
+
+
+@pytest.mark.asyncio
+async def test_bash_command_with_a_lone_surrogate_is_printed_escaped():
+    event = ToolCallStartedEvent(
+        tool_call=ChatCompletionMessageToolCall(
+            id="test_id",
+            function=Function(name="bash", arguments=r'{"command": "echo \ud83d"}'),
+            type="function",
+        )
+    )
+
+    async def event_generator():
+        yield event
+
+    with patch("sys.stdout", new=TextIOWrapper(BytesIO(), encoding="utf-8")) as stdout:
+        await stream_transcript_to_stdout(event_generator())
+        stdout.flush()
+        output = stdout.buffer.getvalue().decode()
+
+    assert r"echo \ud83d" in output

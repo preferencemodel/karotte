@@ -388,6 +388,21 @@ class TestParseStream:
         ]
         assert roles == ["assistant", "tool", "assistant", "tool"]
 
+    def test_code_mode_exec_wrappers_are_not_tool_calls(self):
+        # Since 0.178, code mode reports its own `exec` as a bare `tool_call`
+        # item around the calls it makes, which still come as their own items.
+        outer = {"id": "x", "type": "tool_call", "tool": "exec"}
+        a = _command("a")
+        lines = [_started(outer), _started(a), _completed(a), _completed(outer)]
+        messages = [
+            e.message for e in parse_stream(lines) if isinstance(e, MessageAddedEvent)
+        ]
+        assert [(m.role, m.tool_call_id) for m in messages] == [
+            ("assistant", None),
+            ("tool", "step0_a"),
+        ]
+        assert [c.id for c in messages[0].tool_calls or []] == ["step0_a"]
+
     def test_flush_sends_running_calls_with_the_results_they_got(self):
         parse = StreamParser(Session(), 0)
         a, b = _command("a"), _command("b")
