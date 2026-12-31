@@ -1,9 +1,11 @@
 import re
+import sys
 from typing import override
 
 import pytest
 
 from karotte.judges._composite_judge import AndJudge, OrJudge
+from karotte.judges.executable_judge import ExecutableJudge
 from karotte.judges.judge import Judge
 from karotte.judges.regex_judge import RegexJudge
 from karotte.schemas.chat import Message
@@ -13,12 +15,13 @@ from karotte.truncation import sanitize_metadata
 
 
 class _Report(Judge):
-    def __init__(self, **metadata: object) -> None:
+    def __init__(self, passes: bool = True, /, **metadata: object) -> None:
+        self.passes: bool = passes
         self.metadata: Metadata = metadata
 
     @override
     def evaluate(self, transcript: Transcript) -> Scoring:
-        return Scoring(1.0, self.metadata, True)
+        return Scoring(float(self.passes), self.metadata, self.passes)
 
 
 def _passing() -> RegexJudge:
@@ -207,6 +210,51 @@ class TestFlattening:
         assert len(combined.judges) == 3
 
 
+class TestDecidingJudge:
+    """The metadata of the judge that decided is there under its own keys."""
+
+    def test_and_has_that_of_the_first_failure(self, transcript: Transcript) -> None:
+        judge = _Report(kind="a", only_a=1) & _Report(False, kind="b", n=2) & _Report()
+        metadata = judge.evaluate(transcript).metadata
+
+        assert (metadata["kind"], metadata["n"]) == ("b", 2)
+        assert "only_a" not in metadata
+        assert "kind: a" in metadata["judges"]
+
+    def test_or_has_that_of_the_first_success(self, transcript: Transcript) -> None:
+        judge = _Report(False, kind="a") | _Report(kind="b") | _Report(kind="c")
+
+        assert judge.evaluate(transcript).metadata["kind"] == "b"
+
+    def test_it_comes_through_nested_judges(self, transcript: Transcript) -> None:
+        judge = (_Report(False, kind="a") | _Report(False, kind="b")) & _Report()
+
+        assert judge.evaluate(transcript).metadata["kind"] == "b"
+
+    def test_its_keys_and_the_details_of_others_do_not_collide(
+        self, transcript: Transcript
+    ) -> None:
+        judge = _Report(log="a" * 300) & _Report(detail_1="short")
+        metadata = judge.evaluate(transcript).metadata
+
+        assert metadata["detail_1"] == "short"
+        assert metadata["detail_2"] == "a" * 300
+        assert "→ detail_2 (300 chars)" in metadata["judges"]
+
+    @pytest.mark.parametrize("composite", [AndJudge, OrJudge])
+    def test_a_scoring_script_that_crashes_is_told(
+        self, transcript: Transcript, composite: type[AndJudge | OrJudge]
+    ) -> None:
+        crash = ExecutableJudge(
+            [sys.executable, "-c", "raise RuntimeError", "out.json"]
+        )
+
+        metadata = composite([crash]).evaluate(transcript).metadata
+
+        assert "CalledProcessError" in metadata
+        assert metadata["stderr"].endswith("RuntimeError\n")
+
+
 class TestTreeFormat:
     def test_large_values_shared_across_nested_judges(
         self, transcript: Transcript
@@ -219,10 +267,10 @@ class TestTreeFormat:
         metadata = judge.evaluate(transcript).metadata
         sanitize_metadata(metadata)
 
-        assert list(metadata) == ["judges", "detail_1"]
-        assert metadata["detail_1"] == context
+        assert list(metadata) == ["context", "judges"]
+        assert metadata["context"] == context
         tree = metadata["judges"]
-        assert tree.count("→ detail_1 (600,000 chars)") == 3
+        assert tree.count("→ context (600,000 chars)") == 3
         assert "stdout: one\n│     two\n│     three\n│     four" in tree
         assert "(not evaluated)" in tree
         assert "truncated" not in tree
@@ -247,9 +295,10 @@ class TestTreeFormat:
 
         assert "a" * 200 in metadata["judges"]
         assert f"b: {'b' * 60}… → detail_1 (201 chars)" in metadata["judges"]
-        assert "error: Missing column… → detail_2" in metadata["judges"]
+        assert "error: Missing column… → error" in metadata["judges"]
         assert metadata["detail_1"] == "b" * 201
-        assert metadata["detail_2"] == error
+        assert metadata["error"] == error
+        assert list(metadata) == ["error", "judges", "detail_1"]
 
     def test_nested_composite_not_duplicated(self, transcript: Transcript) -> None:
         """Nested composite judges should not have their name printed twice."""
