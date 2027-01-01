@@ -168,9 +168,15 @@ class _BashSession:
             return
 
         # All three streams below are pipes this process opens, so all three
-        # are handed to the student along with the privilege drop.
+        # are handed to the student along with the privilege drop. As a script,
+        # /dev/stdin is read through a private fd, so fd 0 can be /dev/null and
+        # commands can't read what is sent after them.
         argv, preexec = student_session_command(
-            self._command, 0, 1, 2, disable_networking=self.disable_networking
+            [*self._command, "/dev/stdin"],
+            0,
+            1,
+            2,
+            disable_networking=self.disable_networking,
         )
 
         # The shell runs as the student, so it needs to be told so (see
@@ -205,7 +211,9 @@ class _BashSession:
         self._protected_pgids = set()
 
         assert self._process.stdin
-        self._process.stdin.write(f"set -m\nexec {_MARKER_FD}>&1\n".encode())
+        self._process.stdin.write(
+            f"exec </dev/null\nset -m\nexec {_MARKER_FD}>&1\n".encode()
+        )
         await self._process.stdin.drain()
 
     async def stop(self, *, spare_background: bool = False):
@@ -535,7 +543,7 @@ class _BashSession:
         try:
             proc = psutil.Process(self._process.pid)
             for _ in range(5):
-                if proc.cmdline() == self._command:
+                if proc.cmdline()[:1] == self._command:
                     self._shell_pid = proc.pid
                     return proc.pid
                 children = proc.children()
@@ -730,11 +738,9 @@ class _BashSession:
                 stderr=syntax_error, system=system_msg, exit_code=2
             )
 
-        if command.endswith("&"):
-            command = f"({command})"
-
         self._marker_nonce = secrets.token_hex(8)
-        full_command = f"{command}\n{self._epilogue()}"
+        # The empty line absorbs a trailing backslash.
+        full_command = f"{command}\n\n{self._epilogue()}"
 
         try:
             self._process.stdin.write(full_command.encode())

@@ -115,6 +115,50 @@ async def test_background_process(bash_tool: bash):
 
 
 @pytest.mark.asyncio
+async def test_background_command_keeps_shell_state(bash_tool: bash):
+    await bash_tool(command="cd /usr\nexport FOO=bar\nsleep 1 &")
+
+    result = await bash_tool(command='pwd; echo "$FOO"')
+    assert _parse_result(result)["stdout"] == "/usr\nbar\n"
+
+
+@pytest.mark.asyncio
+async def test_background_job_can_be_waited_for_in_a_later_call(bash_tool: bash):
+    await bash_tool(command="(sleep 0.2; exit 3) &")
+
+    result = await bash_tool(command='wait "$!"; echo "$?"')
+    assert _parse_result(result)["stdout"] == "3\n"
+
+
+@pytest.mark.asyncio
+async def test_background_job_does_not_read_the_shells_stdin(bash_tool: bash):
+    """The shell reads its commands from stdin, so a job sharing it can swallow
+    the next one."""
+    await bash_tool(command="[[ /dev/stdin -ef /dev/null ]] &")
+
+    result = await bash_tool(command='wait "$!"; echo "$?"', timeout_s=5)
+    assert _parse_result(result)["stdout"] == "0\n"
+
+
+@pytest.mark.asyncio
+async def test_commands_can_use_fd_10(bash_tool: bash):
+    """`flock 10` is a common idiom, and bash's own saved fds start at 10."""
+    result = await bash_tool(
+        command='exec 10>"$(mktemp)"; flock 10; echo "$?"; exec 10>&-'
+    )
+    assert _parse_result(result)["stdout"] == "0\n"
+
+
+@pytest.mark.asyncio
+async def test_comment_ending_in_ampersand_does_not_hang(bash_tool: bash):
+    result = await bash_tool(command="echo hi # R&D &", timeout_s=5)
+
+    parsed = _parse_result(result)
+    assert parsed["stdout"] == "hi\n"
+    assert "system" not in parsed
+
+
+@pytest.mark.asyncio
 async def test_raises_error_if_no_command_provided(bash_tool: bash):
     with pytest.raises(ValueError, match="No command provided."):
         await bash_tool()
@@ -632,15 +676,20 @@ async def test_manual_restart_kills_background_jobs(bash_tool: bash):
 
 
 @pytest.mark.asyncio
-async def test_timeout_fallback_restart_spares_wrapped_background_jobs(
-    bash_tool: bash, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "background",
+    ["nohup {} >/dev/null 2>&1 &", "(nohup {} >/dev/null 2>&1 &)"],
+    ids=["plain", "subshell"],
+)
+async def test_timeout_fallback_restart_spares_background_jobs(
+    bash_tool: bash, monkeypatch: pytest.MonkeyPatch, background: str
 ):
     """The full-restart fallback must spare a job the student backgrounded in an
     earlier call."""
     monkeypatch.setattr(_BashSession, "_command_kill_timeout_s", 0.5)
 
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"nohup sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=background.format(f"sleep {duration}"))
     bg_pid = await _find_sleep_pid(duration)
 
     try:
@@ -701,10 +750,10 @@ async def _find_sleep_pid(duration: str, timeout: float = 5.0) -> int:
 
 @pytest.mark.asyncio
 async def test_manual_restart_kills_wrapped_background_jobs(bash_tool: bash):
-    """A command ending in `&` is wrapped in a subshell, so its background job
-    reparents to init and is no longer a child of the shell."""
+    """A job backgrounded in a subshell reparents to init and is no longer a
+    child of the shell."""
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=f"(sleep {duration} >/dev/null 2>&1 &)")
     bg_pid = await _find_sleep_pid(duration)
 
     try:
@@ -1413,13 +1462,13 @@ async def test_timeout_spares_demoted_background_jobs(
 async def test_timeout_fallback_restart_spares_demoted_wrapped_background_jobs(
     bash_tool: bash, monkeypatch: pytest.MonkeyPatch
 ):
-    """Same as test_timeout_fallback_restart_spares_wrapped_background_jobs, but
+    """Same as test_timeout_fallback_restart_spares_background_jobs, but
     in the demoted (setsid) topology."""
     monkeypatch.setenv("KAROTTE_DEMOTE_ID", str(_SPARE_UID))
     monkeypatch.setattr(_BashSession, "_command_kill_timeout_s", 0.5)
 
     duration = _unique_sleep_duration()
-    await bash_tool(command=f"sleep {duration} >/dev/null 2>&1 &")
+    await bash_tool(command=f"(sleep {duration} >/dev/null 2>&1 &)")
     bg_pid = await _find_sleep_pid(duration)
 
     try:
