@@ -151,7 +151,7 @@ The machine mounts the quota filesystem for the container; if it can't, the run 
 Root in the container controls the machine, so the machine is the boundary, not the container.
 Karotte deletes the machine when the run ends, including on Ctrl-C.
 Karotte follows the run over one connection to the machine. If that connection is lost, for example while your computer sleeps, the run stops and Karotte deletes the machine.
-If Karotte itself dies, the run stops, but the machine stays until the next `karotte run` with the same run ID prefix deletes it.
+If Karotte itself dies, the run stops, and boxd deletes the machine within 10 minutes, or sooner if the next `karotte run` with the same run ID prefix deletes it.
 boxd deletes it 24 hours after it was created at most, so keep runs shorter than that.
 
 The run reads its config from a file in the container, so the API key isn't on any command line.
