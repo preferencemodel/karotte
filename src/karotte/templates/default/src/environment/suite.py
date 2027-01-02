@@ -57,8 +57,26 @@ def register_suite(
         )
         return
 
+    names = {
+        cfg.task_id: f"Task_{cfg.task_id.replace('-', '_').replace('.', '_')}"
+        for cfg in task_configs
+    }
+    # Distinct task IDs can normalize to the same class name. Keep existing
+    # names where possible, reserving every preferred name before suffixing
+    # a collision, and assign names in ID order rather than JSON row order.
+    reserved = set(names.values())
+    used = set(namespace)
+    for task_id, preferred in sorted(names.items()):
+        name = preferred
+        if name in used:
+            suffix = 2
+            while (name := f"{preferred}_{suffix}") in reserved or name in used:
+                suffix += 1
+        names[task_id] = name
+        used.add(name)
+
     for cfg in task_configs:
-        name = f"Task_{cfg.task_id.replace('-', '_').replace('.', '_')}"
+        name = names[cfg.task_id]
         namespace[name] = type(
             name,
             (base_task_cls,),
